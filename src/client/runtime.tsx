@@ -4,16 +4,28 @@ import { createElement, Fragment, useLayoutEffect, useMemo, useRef, useState, us
 import type { Context } from '@deepseek-ai/cordis'
 import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, RUNTIME_WRAPPER, originalInstance, wrapRuntimeMethod, matchesHostRuntime, type RuntimeStatus } from '../shared/runtime.ts'
 import { decodeSelection, SELECTION_KEY } from './selection.ts'
-import { matchesNativeSubmission, trackNativeSubmission, type NativeAdmission } from './admission.ts'
+import { classifyNativeAdmission, matchesNativeSubmission, trackNativeSubmission, type NativeAdmission } from './admission.ts'
 import { uploadDeferredAttachments } from './attachments.ts'
 import { installSessionDispatch, gitGraphTransport } from './session-dispatch.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { NativeConversation } from '../shared/native.ts'
+import type { PromptAcceptance } from './first-prompt.ts'
+
+type NativeFirstSendInput = Parameters<NativeConversation['sendSession']> extends [unknown, ...infer Input] ? Input : never
+
+interface RecoveryAction {
+  label: string
+  run(): Promise<void>
+}
 
 interface ClientRuntime {
   getStatus(): RuntimeStatus
   subscribeStatus(listener: () => void): () => void
   confirm(host: RuntimeStatus): boolean
   admission(sessionId: string): NativeAdmission | undefined
-  beginFirstSend(sessionId: string): void
+  sendFirstPrompt(sessionId: SessionId, ...input: NativeFirstSendInput): Promise<PromptAcceptance>
+  endFirstSend(sessionId: string): void
+  setRecovery(sessionId: string, action?: RecoveryAction): void
   fail(reason: string): void
   dispose(): void
 }
@@ -38,9 +50,16 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
   const retiredIds = new Set<string>()
   const localFiles = new Map<string, string>()
   const submissions = new Map<string, NativeAdmission>()
+  const recoveries = new Map<string, RecoveryAction>()
+  const recoveryListeners = new Set<() => void>()
+  const subscribeRecovery = (listener: () => void) => {
+    recoveryListeners.add(listener)
+    return () => { recoveryListeners.delete(listener) }
+  }
   let active = true
   let business = false
   let restored = false
+  let restoreNativeSelection: (() => unknown) | undefined
   const sessions = originalInstance(ctx.sessions) as any
   const manager = originalInstance(sessions.manager) as any
   const navigation = originalInstance(ctx.uiWorkspace) as any
@@ -54,7 +73,7 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
     for (const listener of listeners) listener()
   }
   const requireActive = () => {
-    if (active && business && ownership.some(check => !check())) { business = false; updateStatus('conflict', '关键运行时方法已被覆盖，请停用冲突功能后正常重启') }
+    if (active && business && ownership.some(check => !check())) disable('conflict', '关键运行时方法已被覆盖，请停用冲突功能后正常重启')
     if (!active || !business || status.state !== 'ready') throw new Error(status.reason)
   }
   const wrap = (target: any, key: string, fn: Parameters<typeof wrapRuntimeMethod>[2]) => {
@@ -77,6 +96,25 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
     return release
   }
   const deny = () => ({ ok: false, error: { code: 'projectless/draft-only', message: '此操作需要真实会话，草稿身份不会发送到宿主。', details: {} } })
+  const removeHooks = () => {
+    active = false
+    business = false
+    if (isDraft(navigation.mainReference?.sessionId)) navigation.clearMain()
+    for (const id of drafts.keys()) { retiredIds.add(id); manager.handleSessionRemoved(id) }
+    drafts.clear()
+    for (const release of disposers.splice(0).reverse()) release()
+    localFiles.clear()
+    submissions.clear()
+    recoveries.clear()
+    for (const listener of recoveryListeners) listener()
+  }
+  const disable = (state: RuntimeStatus['state'], reason: string) => {
+    removeHooks()
+    const restore = restoreNativeSelection
+    restoreNativeSelection = undefined
+    if (restore) void Promise.resolve().then(restore).catch(() => {})
+    updateStatus(state, reason)
+  }
   const localIdentity = (value: unknown): boolean => isLocal(value)
     || typeof value === 'object' && value !== null && Object.values(value).some(localIdentity)
   try {
@@ -88,8 +126,11 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
       const history = args[1].byId[saved.sessionId]
       const choice = decodeSelection(localStorage.getItem(SELECTION_KEY))
       // Valid native history (including a subagent address) takes precedence.
-      if (active && !saved.subagentAddress && (!history || history.blank) && choice.kind === 'projectless') return Promise.resolve()
-      if (active && !saved.subagentAddress && (!history || history.blank) && choice.kind === 'project' && args[0].items.some((item: any) => item.workspaceId === choice.workspaceId)) return receiver.openWorkspace(choice.workspaceId)
+      if (active && !saved.subagentAddress && (!history || history.blank) && choice.kind === 'projectless') {
+        if (!business) restoreNativeSelection = () => original.apply(receiver, args)
+        return Promise.resolve()
+      }
+      if (active && business && !saved.subagentAddress && (!history || history.blank) && choice.kind === 'project' && args[0].items.some((item: any) => item.workspaceId === choice.workspaceId)) return receiver.openWorkspace(choice.workspaceId)
       return original.apply(receiver, args)
     })
     const dispatch = installSessionDispatch(navigation, originalInstance(ctx.workspaces), gitGraphTransport(), (workspaceId, options) => {
@@ -105,7 +146,7 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
         const graph = result.value.find((item: any) => item.name === '@linxin666/dsh-client-ui-git-graph')
         if (!graph?.enabled || graph.version !== '0.4.6') throw new Error('仅验证 Git Graph 0.4.6；当前版本：' + (graph?.version ?? '未知'))
       },
-      conflict(reason) { business = false; updateStatus('conflict', reason) },
+      conflict(reason) { disable('conflict', reason) },
     })
     disposers.push(dispatch.dispose)
     ownership.push(dispatch.owns)
@@ -352,7 +393,7 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
           }
           return createElement(Fragment, null,
             props.renderSlot(name, input, ...rest),
-            createElement(DetachRetry, { sessionId: props.sessionId, ctx, requireActive }))
+            createElement(RecoveryControl, { sessionId: props.sessionId, getAction: () => recoveries.get(props.sessionId), subscribe: subscribeRecovery, requireActive }))
         }
         const workspaces = props.useWorkspaces((state: any) => state)
         const project = workspaces.items.find((item: any) => item.sessionIds.includes(props.sessionId))
@@ -378,23 +419,16 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
       known = next
       installFactory()
     }))
-    if (sessions.list.getSnapshot().phase === 'ready' && !restored) updateStatus('restart-required', '适配加载晚于原生启动恢复，请正常重启应用')
+    if (sessions.list.getSnapshot().phase === 'ready' && !restored) disable('restart-required', '适配加载晚于原生启动恢复，请正常重启应用')
   } catch (error) {
-    active = false
-    for (const dispose of disposers.splice(0).reverse()) dispose()
-    if (status.state !== 'conflict') updateStatus('failed', String(error))
+    if (status.state !== 'conflict') disable('failed', String(error))
   }
   const dispose = () => {
     if (!active && installations.get(key) !== runtime) return
-    active = false
-    business = false
-    if (isDraft(navigation.mainReference?.sessionId)) navigation.clearMain()
-    for (const id of drafts.keys()) { retiredIds.add(id); manager.handleSessionRemoved(id) }
-    drafts.clear()
-    for (const release of disposers.splice(0).reverse()) release()
-    localFiles.clear()
+    removeHooks()
     if (installations.get(key) === runtime) installations.delete(key)
     listeners.clear()
+    recoveryListeners.clear()
   }
   ctx.effect(() => dispose)
   const runtime: ClientRuntime = {
@@ -403,16 +437,40 @@ export function activateClientRuntime(ctx: Context): ClientRuntime {
     confirm(host: RuntimeStatus) {
       if (!active || status.state === 'restart-required') return false
       if (!matchesHostRuntime(host)) {
-        updateStatus('unsupported', host.reason || 'Host 与客户端适配版本不匹配')
+        disable('unsupported', host.reason || 'Host 与客户端适配版本不匹配')
         return false
       }
+      restoreNativeSelection = undefined
       business = true
       updateStatus('ready', '无项目运行时适配已就绪')
       return true
     },
     admission(sessionId: string) { return submissions.get(sessionId) },
-    beginFirstSend(sessionId: string) { submissions.set(sessionId, { dispatched: false, accepted: false, observed: false }) },
-    fail(reason: string) { business = false; updateStatus('failed', reason) },
+    async sendFirstPrompt(sessionId, ...input) {
+      const operation = { dispatched: false, accepted: false, observed: false }
+      submissions.set(sessionId, operation)
+      let outcome: { kind: string }
+      try {
+        requireActive()
+        outcome = await ctx.sessions.using(sessionId, { source: 'controllerOperation' }, async reference => {
+          const binding = await reference.ready
+          return (ctx.conversation as NativeConversation).sendSession(binding.session, ...input)
+        })
+      } catch {
+        outcome = { kind: 'error' }
+      }
+      const acceptance = classifyNativeAdmission(operation, outcome)
+      if (acceptance !== 'unknown') submissions.delete(sessionId)
+      return acceptance
+    },
+    endFirstSend(sessionId: string) { submissions.delete(sessionId) },
+    setRecovery(sessionId: string, action?: RecoveryAction) {
+      if (!active) return
+      if (action) recoveries.set(sessionId, action)
+      else recoveries.delete(sessionId)
+      for (const listener of recoveryListeners) listener()
+    },
+    fail(reason: string) { disable('failed', reason) },
     dispose,
   }
   installations.set(key, runtime)
@@ -449,18 +507,24 @@ function NativeProjectExtras({ owner, ctx, requireActive }: any) {
     </button>, seat) : null
 }
 
-function DetachRetry({ sessionId, ctx, requireActive }: any) {
-  const [detached, setDetached] = useState(false)
+function RecoveryControl({ sessionId, getAction, subscribe, requireActive }: {
+  sessionId: string
+  getAction(): RecoveryAction | undefined
+  subscribe(listener: () => void): () => void
+  requireActive(): void
+}) {
+  const action = useSyncExternalStore(subscribe, getAction)
   const [retrying, setRetrying] = useState(false)
   const [error, setError] = useState('')
-  useLayoutEffect(() => { setDetached(false); setError('') }, [sessionId])
-  if (detached || !ctx.bail('projectless/detach-pending', sessionId)) return null
+  useLayoutEffect(() => { setError('') }, [sessionId, action])
+  if (!action) return null
   return <div className="dsh-projectless-detach-retry">
     <button type="button" disabled={retrying} onClick={() => {
       requireActive()
       setRetrying(true)
-      Promise.resolve(ctx.bail('projectless/retry-detach', sessionId)).then(() => setDetached(true), error => setError(String(error))).finally(() => setRetrying(false))
-    }}>重试注销临时工作区</button>
+      setError('')
+      void action.run().catch(() => setError('操作尚未完成，可以重试。')).finally(() => setRetrying(false))
+    }}>{action.label}</button>
     {error && <span role="status">{error}</span>}
   </div>
 }

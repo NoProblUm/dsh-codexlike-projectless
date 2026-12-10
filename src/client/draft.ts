@@ -5,18 +5,17 @@ import type { StartSessionOptions } from '@deepseek-ai/dsh-client-ui-workspace/c
 import type { DraftAttachmentId, SubmitOutcome } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import { createAndSendProjectlessSession, RollbackIncompleteError } from './first-prompt.ts'
-import { createProjectlessRegistry, isCurrentSession, requestProjectlessDirectory, requestProjectlessRoot, requestRemoveProjectlessDirectory, type ProjectlessSessionHost, type ProjectlessSessionReceipt } from './session.ts'
+import { createProjectlessRegistry, isCurrentSession, type ProjectlessSessionHost, type ProjectlessSessionReceipt } from './session.ts'
 import { PROJECTLESS_RPC_CHANNEL, projectlessEndpoint } from '../shared/rpc.ts'
 import type { DiagnosticSink } from '../shared/diagnostics.ts'
 import type { DraftSessions, NativeConversation, PreparedTitle } from '../shared/native.ts'
 
 import { createDraftCache, decodeSelection, SELECTION_KEY, type Selection } from './selection.ts'
 import type { activateClientRuntime } from './runtime.tsx'
-import { classifyNativeAdmission } from './admission.ts'
 import { requireCatalogSelection } from './model.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller'
 interface Draft {
-  model: { provider: string, model: string, reasoningEffort?: string }
+  model?: { provider: string, model: string, reasoningEffort?: string }
   permission: string
   preset?: string
   plan: boolean
@@ -25,13 +24,15 @@ interface Draft {
   cleanupBlocked?: boolean
   lastUsed: number
   receipt?: ProjectlessSessionReceipt
+  accept?: () => () => Promise<void>
   admissionReference?: ReturnType<DraftSessions['retain']>
 }
 
 /** Uses the native browser draft, title provider, controls and submission sink. */
 export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionHost,
   pending: Set<WorkspaceId>, diagnostics: DiagnosticSink, onError: (error: unknown) => void,
-  adapter: Pick<ReturnType<typeof activateClientRuntime>, 'admission' | 'beginFirstSend'>) {
+  adapter: Pick<ReturnType<typeof activateClientRuntime>, 'admission' | 'sendFirstPrompt' | 'endFirstSend' | 'setRecovery'>,
+  registry = createProjectlessRegistry()) {
   const sessions = ctx.sessions as DraftSessions
   if (typeof sessions.createProjectlessDraft !== 'function') {
     throw new Error('无项目运行时适配尚未就绪')
@@ -39,11 +40,9 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
   const conversation = ctx.conversation as NativeConversation
   const rpc = ctx.connection.rpc as unknown as ClientConnectionRpc
   const drafts = new Map<SessionId, Draft>()
-  const registry = createProjectlessRegistry()
   const cache = createDraftCache<SessionId>()
   const held = new Map<SessionId, ReturnType<DraftSessions['retain']>>()
   const projectlessSessions = new Set<SessionId>()
-  const detachments = new Map<SessionId, ProjectlessSessionReceipt>()
   let disposed = false
   const lifetime = new AbortController()
   let initialized = false
@@ -86,21 +85,25 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
     if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
     return result.value
   }
-  const pluginCall = async <T>(endpoint: 'prepare-title' | 'bind-title', payload: unknown, signal?: AbortSignal): Promise<T> => {
+  const pluginCall = async <T>(endpoint: 'prepare-title' | 'bind-title' | 'create-directory' | 'remove-directory' | 'commit-directory', payload: unknown, signal?: AbortSignal): Promise<T> => {
     const result = await rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint(endpoint), payload, signal)
     if (!result.ok) throw new Error(result.error.message)
     return result.value as T
   }
   const createDraft = async (requestedPreset?: string): Promise<SessionId> => {
     const catalog = await nativeCall<ModelCatalog>('session', 'modelCatalog')
-    requireCatalogSelection(catalog, catalog.default)
+    let model: Draft['model']
+    try {
+      requireCatalogSelection(catalog, catalog.default)
+      model = catalog.default
+    } catch { /* The native picker can select a model after the draft is open. */ }
     const presets = await nativeCall<{ presets: { id: string, isDefault?: boolean }[] }>('agentPresets', 'list')
     const permissions = await nativeCall<{ defaultPreset: string }>('permissionPresets', 'catalog')
     if (disposed) throw new Error('Projectless plugin unloaded')
     const preset = requestedPreset ?? presets.presets.find(item => item.isDefault)?.id
-    const draft: Draft = { model: catalog.default, permission: permissions.defaultPreset,
+    const draft: Draft = { ...model ? { model } : {}, permission: permissions.defaultPreset,
       ...preset === undefined ? {} : { preset }, plan: false, busy: false, uncertain: false, lastUsed: 0 }
-    const id = sessions.createProjectlessDraft({ modelSelection: { next: draft.model }, permissions: { currentValue: draft.permission },
+    const id = sessions.createProjectlessDraft({ modelSelection: model ? { next: model } : {}, permissions: { currentValue: draft.permission },
       agentPreset: preset, plan: { active: false }, inbox: { 'next-turn': [], 'next-step': [] } })
     drafts.set(id, draft)
     projectlessSessions.add(id)
@@ -156,14 +159,6 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
   })
   const restore = switchProjectless
   ctx.on('projectless/select-workspace', workspaceId => schedule(() => openEditor(workspaceId)).then(() => {}))
-  ctx.on('projectless/detach-pending', id => detachments.has(id))
-  ctx.on('projectless/retry-detach', async id => {
-    const receipt = detachments.get(id)
-    if (disposed || receipt === undefined) throw new Error('没有可重试的已接收会话注销操作')
-    await host.delete(receipt.workspaceId)
-    detachments.delete(id)
-    pending.delete(receipt.workspaceId)
-  })
   ctx.on('projectless/new-session', (workspaceId, currentSessionId, options) => {
     const current = currentSessionId ?? currentId()
     if (workspaceId !== undefined || current !== undefined && workspaceOf(current) !== undefined) return undefined
@@ -184,7 +179,7 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
       { name: 'plan', description: '切换规划模式' },
     ])
     if (endpoint === 'session/selectModel') {
-      const model = input as Draft['model']
+      const model = input as NonNullable<Draft['model']>
       const catalog = await nativeCall<ModelCatalog>('session', 'modelCatalog')
       signal.throwIfAborted()
       if (disposed) throw new Error('Projectless plugin unloaded')
@@ -222,13 +217,13 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
     const draft = drafts.get(session.sessionId)
     if (draft === undefined) return undefined
     if (draft.busy || draft.uncertain || draft.cleanupBlocked) return Promise.resolve({ kind: 'error', text: '首次发送仍在处理或结果尚未确认，请勿重复发送。' })
+    if (!draft.model) return Promise.resolve({ kind: 'error', text: '请先选择可用模型，草稿已保留。' })
     const choice = { ...draft, model: { ...draft.model } }
     draft.busy = true
     conversation.blocks.set(session.sessionId, { reason: '正在生成主题并创建会话…' })
     const reference = sessions.retain(session.sessionId, { source: 'controllerOperation' })
     return (async (): Promise<SubmitOutcome> => {
       try {
-        const root = await requestProjectlessRoot(rpc)
         const result = await createAndSendProjectlessSession(host, {
           list: sessions.list, open: id => ctx.uiWorkspace.openSession(id),
         }, { text, attachments, mode, signal }, {
@@ -241,7 +236,7 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
               text: input.text || '附件分析', route: choice.model, sessionId: crypto.randomUUID(),
             }, signal)
           },
-          provisionDirectory: title => requestProjectlessDirectory(rpc, title, undefined, root),
+          provisionDirectory: async title => (await pluginCall<{ path: string }>('create-directory', { token: title.token })).path,
           createSession: async (workspaceId, title) => {
             projectlessSessions.add(title.sessionId)
             return sessions.create({ workspaceId, sessionId: title.sessionId })
@@ -260,20 +255,12 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
             // Native /plan accepts an optional MESSAGE; "on" is not a flag.
             if (choice.plan) await applyCommand('/plan')
           },
-          send: async (id, input) => sessions.using(id, { source: 'controllerOperation' }, async reference => {
-            const binding = await reference.ready
-            adapter.beginFirstSend(id)
-            let outcome
-            try { outcome = await conversation.sendSession(binding.session, input.text, input.attachments, input.mode, input.signal) }
-            catch (error) {
-              const acceptance = classifyNativeAdmission(adapter.admission(id), { kind: 'error' })
-              if (acceptance !== 'accepted') onError(error)
-              return acceptance
-            }
-            const admission = adapter.admission(id)
-            return classifyNativeAdmission(admission, outcome)
-          }),
-          removeDirectory: path => requestRemoveProjectlessDirectory(rpc, path).then(() => {}),
+          send: (id, input) => adapter.sendFirstPrompt(id, input.text, input.attachments, input.mode, input.signal),
+          removeDirectory: async title => {
+            await pluginCall('remove-directory', { token: title.token })
+            projectlessSessions.delete(title.sessionId)
+          },
+          commitDirectory: title => pluginCall('commit-directory', { token: title.token }).then(() => {}),
           isCurrentTarget: () => isCurrentSession(sessions.list.getSnapshot(), session.sessionId),
           signal,
           onError,
@@ -281,18 +268,30 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
         if (result.acceptance === 'unknown') {
           draft.uncertain = true
           draft.receipt = result.receipt
+          draft.accept = result.accept
+          conversation.blocks.set(session.sessionId, { reason: '正在确认首条消息是否已接收…' })
+          adapter.setRecovery(session.sessionId, { label: '查看会话', run: async () => { ctx.uiWorkspace.openSession(result.receipt.sessionId) } })
           draft.admissionReference = sessions.retain(result.receipt.sessionId, { source: 'controllerOperation' })
           void draft.admissionReference.ready.then(reconcile).catch(onError)
           reconcile()
-          return { kind: 'error', text: `发送结果尚未确认。请查看会话 ${result.receipt.sessionId}，不要重复发送。` }
+          return { kind: 'error', text: '发送结果尚未确认。可打开会话查看当前状态。' }
         }
         if (result.acceptance === 'accepted') {
-          if (result.detachmentPending) detachments.set(result.receipt.sessionId, result.receipt)
-          releaseDraft(session.sessionId)
+          finishAccepted(session.sessionId, result.receipt.sessionId, result.accept())
         }
         return result.acceptance === 'accepted' ? { kind: 'success' } : { kind: 'error' }
       } catch (error) {
-        if (error instanceof RollbackIncompleteError) draft.cleanupBlocked = true
+        if (error instanceof RollbackIncompleteError && !disposed) {
+          draft.cleanupBlocked = true
+          conversation.blocks.set(session.sessionId, { reason: '等待清理首发资源…' })
+          adapter.setRecovery(session.sessionId, { label: '重试清理', run: async () => {
+            await error.retryCleanup()
+            if (disposed) return
+            draft.cleanupBlocked = false
+            adapter.setRecovery(session.sessionId)
+            conversation.blocks.set(session.sessionId, undefined)
+          } })
+        }
         onError(error)
         return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
       } finally {
@@ -306,6 +305,7 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
   const releaseDraft = (id: SessionId): void => {
     const draft = drafts.get(id)
     drafts.delete(id)
+    projectlessSessions.delete(id)
     cache.remove(id)
     const reference = held.get(id)
     held.delete(id)
@@ -313,22 +313,34 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
     draft?.admissionReference?.release()
     if (draft) sessions.discardProjectlessDraft(id)
   }
+
+  const finishAccepted = (draftId: SessionId, sessionId: SessionId, cleanup: () => Promise<void>): void => {
+    adapter.endFirstSend(sessionId)
+    adapter.setRecovery(draftId)
+    if (!disposed) {
+      conversation.blocks.set(draftId, undefined)
+      releaseDraft(draftId)
+    }
+    const retry = async () => {
+      await cleanup()
+      projectlessSessions.delete(sessionId)
+      adapter.setRecovery(sessionId)
+    }
+    void retry().catch(error => {
+      if (disposed) return
+      onError(error)
+      adapter.setRecovery(sessionId, { label: '重试注销临时工作区', run: retry })
+    })
+  }
+
   const reconcile = (): void => {
     for (const [id, draft] of drafts) {
       const receipt = draft.receipt
-      if (!draft.uncertain || receipt === undefined || !adapter.admission(receipt.sessionId)?.observed) continue
+      const accept = draft.accept
+      if (!draft.uncertain || receipt === undefined || accept === undefined || !adapter.admission(receipt.sessionId)?.observed) continue
       // Match the native request identity, never another message's nonblank summary.
       delete draft.receipt
-      void host.delete(receipt.workspaceId).then(() => pending.delete(receipt.workspaceId)).catch(error => {
-        detachments.set(receipt.sessionId, receipt)
-        onError(error)
-      }).finally(() => {
-        if (disposed) return
-        draft.uncertain = false
-        conversation.blocks.set(id, undefined)
-        if (isCurrentSession(sessions.list.getSnapshot(), id)) ctx.uiWorkspace.openSession(receipt.sessionId)
-        releaseDraft(id)
-      })
+      finishAccepted(id, receipt.sessionId, accept())
     }
   }
   let observing = false
@@ -358,7 +370,7 @@ export function installProjectlessDrafts(ctx: Context, host: ProjectlessSessionH
       if (initialized || sessions.list.getSnapshot().phase !== 'ready' || ctx.workspaces.list.getSnapshot().phase !== 'ready') return
       initialized = true
       const current = currentId()
-      if (selection.kind === 'projectless' && (current === undefined || sessions.list.getSnapshot().byId[current]?.blank)) {
+      if (selection.kind !== 'unset' && (current === undefined || sessions.list.getSnapshot().byId[current]?.blank)) {
         const selected = readSelection()
         const target = selected !== undefined && ctx.workspaces.list.getSnapshot().items.some(item => item.workspaceId === selected) ? selected : undefined
         void schedule(() => openEditor(target)).catch(onError)

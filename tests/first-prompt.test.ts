@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { createAndSendProjectlessSession, type PromptAcceptance } from '../src/client/first-prompt.ts'
+import { createAndSendProjectlessSession, RollbackIncompleteError, type PromptAcceptance } from '../src/client/first-prompt.ts'
 import { createProjectlessRegistry, type ProjectlessSessionHost } from '../src/client/session.ts'
 import type { DiagnosticEvent, DiagnosticFields } from '../src/shared/diagnostics.ts'
 
@@ -30,10 +30,11 @@ function scenario(acceptance: PromptAcceptance = 'accepted') {
   }
   const services = {
     async prepareTitle(actual: typeof input) { assert.equal(actual, input); operations.push('title'); return prepared },
-    async provisionDirectory(title: string) { assert.equal(title, prepared.title); operations.push('directory'); return '/root/2026-09-30/SQLite建表' },
+    async provisionDirectory(title: typeof prepared) { assert.equal(title, prepared); operations.push('directory'); return '/root/2026-09-30/SQLite建表' },
     async bindPreparedTitle(id: SessionId, title: typeof prepared) { assert.equal(id, sessionId); assert.equal(title, prepared); operations.push('bind-title') },
     async send(id: SessionId, actual: typeof input): Promise<PromptAcceptance> { assert.equal(id, sessionId); assert.equal(actual, input); operations.push('send'); return acceptance },
     async removeDirectory() { operations.push('remove-directory') },
+    async commitDirectory() { operations.push('commit') },
     isCurrentTarget: () => true,
     onError(error: unknown) { errors.push(error) },
   }
@@ -42,10 +43,15 @@ function scenario(acceptance: PromptAcceptance = 'accepted') {
   return { host, sessions, services, run, operations, events, errors, pending, workspaceId, input }
 }
 
-test('prepares title before directory, binds it once, sends once, then detaches and opens', async () => {
+test('prepares and sends once, opens immediately, and detaches after committing directory ownership', async () => {
   const fixture = scenario()
-  assert.equal((await fixture.run()).acceptance, 'accepted')
-  assert.deepEqual(fixture.operations, ['title', 'directory', 'register', 'create-session', 'bind-title', 'send', 'detach', 'open'])
+  const result = await fixture.run()
+  assert.equal(result.acceptance, 'accepted')
+  if (result.acceptance !== 'accepted') return
+  const open = result.accept()
+  assert.deepEqual(fixture.operations, ['title', 'directory', 'register', 'create-session', 'bind-title', 'send', 'open'])
+  await open()
+  assert.deepEqual(fixture.operations.slice(-3), ['open', 'commit', 'detach'])
   assert.equal(fixture.pending.size, 0)
   assert.equal(JSON.stringify(fixture.events).includes('PRIVATE'), false)
 })
@@ -69,7 +75,7 @@ test('cancellation after allocation removes only the newly allocated unused dire
   const fixture = scenario()
   const controller = new AbortController()
   const services = { ...fixture.services, signal: controller.signal,
-    async provisionDirectory(title: string) {
+    async provisionDirectory(title: Parameters<typeof fixture.services.provisionDirectory>[0]) {
       const path = await fixture.services.provisionDirectory(title)
       controller.abort(new Error('cancelled after allocation'))
       return path
@@ -83,14 +89,16 @@ test('cancellation after allocation removes only the newly allocated unused dire
 test('background preparation finishes without taking the current view', async () => {
   const fixture = scenario()
   fixture.services.isCurrentTarget = () => false
-  assert.equal((await fixture.run()).acceptance, 'accepted')
+  const result = await fixture.run()
+  assert.equal(result.acceptance, 'accepted')
+  if (result.acceptance === 'accepted') await result.accept()()
   assert.equal(fixture.operations.includes('send'), true)
   assert.equal(fixture.operations.includes('open'), false)
 })
 
 test('native creation receives the prepared identity instead of opening an unrelated blank Session', async () => {
   const fixture = scenario()
-  const services = { ...fixture.services, async createSession(workspaceId: WorkspaceId, title: { title: string }) {
+  const services = { ...fixture.services, async createSession(workspaceId: WorkspaceId, title: Parameters<typeof fixture.services.provisionDirectory>[0]) {
     assert.equal(workspaceId, fixture.workspaceId)
     assert.equal(title.title, 'SQLite建表')
     fixture.operations.push('native-create')
@@ -105,10 +113,19 @@ test('native creation receives the prepared identity instead of opening an unrel
 
 test('workspace registration failure removes its newly allocated directory without creating a Session', async () => {
   const fixture = scenario()
-  fixture.host.create = async () => { throw new Error('registration denied') }
+  fixture.host.create = async () => {
+    throw Object.assign(new Error('registration denied'), { rpcError: { code: 'workspace/invalid-path' } })
+  }
   await assert.rejects(fixture.run(), /registration denied/)
   assert.deepEqual(fixture.operations, ['title', 'directory', 'remove-directory'])
   assert.equal(fixture.pending.size, 0)
+})
+
+test('a lost Workspace response keeps the directory and skips session creation', async () => {
+  const fixture = scenario()
+  fixture.host.create = async () => { throw new Error('registration response lost') }
+  await assert.rejects(fixture.run(), /已保留目录及草稿/)
+  assert.deepEqual(fixture.operations, ['title', 'directory', 'commit'])
 })
 
 test('explicit rejection archives and rolls back; unknown admission retains resources and sweep guard', async () => {
@@ -146,9 +163,14 @@ test('detach failure after admission preserves success and never removes output 
   fixture.host.delete = async () => { throw new Error('unregister failed') }
   const result = await fixture.run()
   assert.equal(result.acceptance, 'accepted')
-  assert.equal(result.detachmentPending, true)
+  if (result.acceptance !== 'accepted') return
+  const cleanup = result.accept()
+  await assert.rejects(cleanup(), /unregister failed/)
   assert.equal(fixture.pending.has(fixture.workspaceId), true)
-  assert.equal(fixture.errors.length, 1)
+  fixture.host.delete = async () => { fixture.operations.push('detach') }
+  await Promise.all([cleanup(), result.accept()()])
+  assert.equal(fixture.operations.filter(op => op === 'commit').length, 1)
+  assert.equal(fixture.operations.filter(op => op === 'detach').length, 1)
   assert.equal(fixture.operations.includes('remove-directory'), false)
   assert.equal(fixture.operations.filter(op => op === 'send').length, 1)
 })
@@ -156,15 +178,28 @@ test('detach failure after admission preserves success and never removes output 
 test('a UI opening failure cannot change an accepted prompt into an unknown or rejected prompt', async () => {
   const fixture = scenario()
   fixture.sessions.open = () => { throw new Error('view disposed') }
-  assert.equal((await fixture.run()).acceptance, 'accepted')
+  const result = await fixture.run()
+  assert.equal(result.acceptance, 'accepted')
+  if (result.acceptance === 'accepted') await result.accept()()
   assert.equal(fixture.errors.length, 1)
 })
 
 test('failed workspace rollback never removes a directory still referenced by the workspace', async () => {
   const fixture = scenario('rejected')
   fixture.host.delete = async () => { throw new Error('unregister failed') }
-  await assert.rejects(fixture.run(), /资源清理未完成/)
+  let retry: (() => Promise<void>) | undefined
+  await assert.rejects(fixture.run(), error => {
+    assert.ok(error instanceof RollbackIncompleteError)
+    retry = error.retryCleanup
+    return true
+  })
   assert.equal(fixture.operations.includes('remove-directory'), false)
   assert.equal(fixture.pending.has(fixture.workspaceId), true)
-  assert.equal(fixture.errors.length, 1)
+  fixture.host.delete = async () => { fixture.operations.push('detach') }
+  assert.ok(retry)
+  await retry()
+  assert.equal(fixture.operations.filter(op => op === 'archive').length, 1)
+  assert.equal(fixture.operations.filter(op => op === 'send').length, 1)
+  assert.equal(fixture.operations.includes('remove-directory'), true)
+  assert.equal(fixture.pending.size, 0)
 })

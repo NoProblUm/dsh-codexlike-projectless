@@ -1,14 +1,9 @@
 import { homedir } from 'node:os'
-import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
-import {
-  createProjectlessDirectory,
-  createTopicDirectory,
-  removeUnusedProjectlessDirectory,
-  resolveProjectlessRoot,
-} from './host/directories.ts'
+import { resolveProjectlessRoot } from './host/directories.ts'
+import { captureDirectoryRoot, createDirectoryOperations, InvalidOperationError } from './host/operations.ts'
 import {
   PROJECTLESS_ENDPOINTS,
   PROJECTLESS_RPC_CHANNEL,
@@ -34,17 +29,17 @@ export interface Config {
 }
 
 export interface ProjectlessRuntime {
-  ownedDirectories: Map<string, string>
+  operations: ReturnType<typeof createDirectoryOperations>
   diagnostics: DiagnosticSink
   diagnosticsEnabled: boolean
   nativeTitle?: NativeTitleBridge
   settings?: ReturnType<typeof createRootSettings>
-  directoryRoots: Map<string, string>
+  preparingTitles: number
   status?: RuntimeStatus
 }
 
 export function createProjectlessRuntime(diagnostics: DiagnosticSink = noDiagnostics, enabled: boolean = false): ProjectlessRuntime {
-  return { ownedDirectories: new Map(), directoryRoots: new Map(), diagnostics, diagnosticsEnabled: enabled }
+  return { operations: createDirectoryOperations(), preparingTitles: 0, diagnostics, diagnosticsEnabled: enabled }
 }
 
 type RpcResult =
@@ -68,11 +63,11 @@ function badRequest(message: string): RpcResult {
   }
 }
 
-function internalError(message: string): RpcResult {
+function internalError(message: string, code = 'internal'): RpcResult {
   return {
     ok: false,
     error: {
-      code: 'internal',
+      code,
       message,
       details: {},
     },
@@ -89,82 +84,111 @@ export async function dispatchProjectlessEndpoint(
 ): Promise<RpcResult> {
   try {
     if (endpoint === 'runtime-status') return { ok: true, value: runtime.status ?? { state: 'unsupported', reason: '运行时适配未安装' } }
-    const configuredRoot = root
-    root = await runtime.settings?.get() ?? root
+    if (endpoint === 'get-root') {
+      const configured = await runtime.settings?.get() ?? root
+      return { ok: true, value: { root: await resolveProjectlessRoot(configured), diagnosticsEnabled: runtime.diagnosticsEnabled, nativeReady: runtime.status?.state === 'ready' } }
+    }
+    if (runtime.status?.state !== 'ready' || runtime.nativeTitle === undefined) {
+      return internalError('无项目运行时适配尚未就绪', 'projectless/not-ready')
+    }
+    signal.throwIfAborted()
+    const input = typeof payload === 'object' && payload !== null ? payload as Record<string, unknown> : {}
     if (endpoint === 'save-root') {
       const candidate = pathPayload(payload)
-      if (candidate === undefined) return badRequest('save-root requires { path }')
+      if (candidate === undefined || candidate.length > 32768) return badRequest('save-root requires a valid path')
       if (runtime.settings === undefined) return internalError('Root settings are unavailable')
       return { ok: true, value: { root: await runtime.settings.save(candidate) } }
     }
-    if (endpoint === 'prepare-title' || endpoint === 'bind-title') {
-      if (runtime.nativeTitle === undefined) return internalError('The projectless runtime adapter is not ready')
-      const input = typeof payload === 'object' && payload !== null ? payload as Record<string, unknown> : {}
-      if (typeof input.sessionId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(input.sessionId)) return badRequest('Invalid final Session identity')
-      if (endpoint === 'bind-title') {
-        if (typeof input.token !== 'string' || input.token.length > 100) return badRequest('Invalid prepared title token')
-        runtime.nativeTitle.bindProjectlessTitle(input.sessionId, input.token)
-        return { ok: true, value: { bound: true } }
-      }
+    if (endpoint === 'prepare-title') {
+      if (!isOperationId(input.sessionId)) return badRequest('Invalid final Session identity')
       if (typeof input.text !== 'string' || input.text.length > 1000000) return badRequest('Invalid title input')
-      const route = input.route as { provider?: unknown, model?: unknown } | undefined
-      if (route === undefined || typeof route.provider !== 'string' || typeof route.model !== 'string') return badRequest('A selected native model is required')
-      return { ok: true, value: await runtime.nativeTitle.prepareProjectlessTitle(input.text, {
-        provider: route.provider, model: route.model,
-      }, input.sessionId, signal) }
-    }
-    if (endpoint === 'create-directory') {
-      const input = typeof payload === 'object' && payload !== null ? payload as Record<string, unknown> : {}
-      if (input.root !== undefined) {
-        if (typeof input.root !== 'string' || !(runtime.settings === undefined
-          ? input.root === configuredRoot || input.root === await resolveProjectlessRoot(configuredRoot)
-          : await runtime.settings.accepts(input.root))) {
-          return badRequest('Unknown projectless root')
-        }
-        root = input.root
+      const route = input.route as { provider?: unknown, model?: unknown } | null | undefined
+      if (!route || typeof route.provider !== 'string' || !route.provider || route.provider.length > 256
+        || typeof route.model !== 'string' || !route.model || route.model.length > 256) return badRequest('A selected native model is required')
+      if (runtime.preparingTitles >= 8) return internalError('待生成的主题过多', 'projectless/busy')
+      runtime.preparingTitles++
+      try {
+        const started = new Date()
+        const captured = await captureDirectoryRoot(await runtime.settings?.get() ?? root)
+        const title = await runtime.nativeTitle.prepareProjectlessTitle(input.text, {
+          provider: route.provider, model: route.model,
+        }, input.sessionId, signal)
+        signal.throwIfAborted()
+        runtime.operations.register(title.token, input.sessionId, title.title, captured, started)
+        return { ok: true, value: title }
+      } finally {
+        runtime.preparingTitles--
       }
-      if (input.title !== undefined && (typeof input.title !== 'string' || input.title.length > 4096)) {
-        return badRequest('create-directory title must be a string of at most 4096 characters')
-      }
-      if (input.untitled !== undefined && (typeof input.untitled !== 'string' || input.untitled.length > 256)) {
-        return badRequest('create-directory untitled must be a string of at most 256 characters')
-      }
-      const path = typeof input.title === 'string'
-        ? await createTopicDirectory(root, input.title, input.untitled as string | undefined)
-        : await createProjectlessDirectory(root)
-      const canonical = await realpath(path)
-      runtime.ownedDirectories.set(path, canonical)
-      runtime.ownedDirectories.set(canonical, canonical)
-      runtime.directoryRoots.set(canonical, root)
-      runtime.diagnostics('directory.created', { path })
-      return { ok: true, value: { path } }
-    }
-    if (endpoint === 'get-root') {
-      return { ok: true, value: { root: await resolveProjectlessRoot(root), diagnosticsEnabled: runtime.diagnosticsEnabled, nativeReady: runtime.nativeTitle !== undefined } }
     }
     if (endpoint === 'log-event') {
       const record = diagnosticPayload(payload)
       if (record === undefined) return badRequest('log-event requires a supported event and metadata fields')
-      runtime.diagnostics(record.event, record.fields)
+      const { sessionId, workspaceId, code } = record.fields
+      runtime.diagnostics(record.event, {
+        ...isOperationId(sessionId) ? { sessionId } : {},
+        ...isOperationId(workspaceId) ? { workspaceId } : {},
+        ...typeof code === 'string' && /^[\w/-]{1,80}$/.test(code) ? { code } : {},
+      })
       return { ok: true, value: { accepted: runtime.diagnosticsEnabled } }
     }
-    const path = pathPayload(payload)
-    if (path === undefined) return badRequest('remove-directory requires { path }')
-    const canonical = await realpath(path).catch(() => path)
-    const result = await removeUnusedProjectlessDirectory(runtime.directoryRoots.get(canonical) ?? root, path, runtime.ownedDirectories)
-    runtime.diagnostics(result === 'retained' ? 'directory.retained' : 'directory.removed', { path })
-    if (result !== 'retained') {
-      runtime.ownedDirectories.delete(path)
-      runtime.ownedDirectories.delete(canonical)
-      runtime.directoryRoots.delete(canonical)
+    const { token } = input
+    if (!isOperationId(token)) return badRequest('Invalid first-send token')
+    if (endpoint === 'create-directory') {
+      const path = await runtime.operations.allocate(token)
+      runtime.diagnostics('directory.created')
+      return { ok: true, value: { path } }
     }
+    if (endpoint === 'bind-title') {
+      const { sessionId } = input
+      if (!isOperationId(sessionId)) return badRequest('Invalid final Session identity')
+      const bridge = runtime.nativeTitle
+      await runtime.operations.bind(token, sessionId, () => bridge.bindProjectlessTitle(sessionId, token))
+      return { ok: true, value: { bound: true } }
+    }
+    if (endpoint === 'commit-directory') {
+      await runtime.operations.commit(token)
+      return { ok: true, value: { committed: true } }
+    }
+    const result = await runtime.operations.rollback(token)
+    runtime.diagnostics(result === 'retained' ? 'directory.retained' : 'directory.removed')
     return { ok: true, value: { result } }
   } catch (reason) {
-    const message = reason instanceof Error ? reason.message : String(reason)
-    if (message.includes('absolute path') || message.includes('not a projectless')) {
-      return badRequest(message)
+    if (reason instanceof InvalidOperationError) return internalError(reason.message, 'projectless/invalid-operation')
+    if (signal.aborted) return internalError('首发操作已经取消', 'projectless/aborted')
+    runtime.diagnostics('rpc.failed', { endpoint, code: diagnosticErrorCode(reason) })
+    return internalError(endpoint === 'save-root' ? '无法验证或保存工作区根目录' : '无法完成无项目会话操作')
+  }
+}
+
+function isOperationId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(value)
+}
+
+class BodyTooLargeError extends Error {}
+
+async function readLimitedJson(request: Request, limit: number, signal: AbortSignal): Promise<unknown> {
+  const length = request.headers.get('content-length')
+  if (length !== null && Number(length) > limit) throw new BodyTooLargeError()
+  if (!request.body) throw new Error('Missing JSON body')
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) throw new BodyTooLargeError()
+      chunks.push(value)
     }
-    return internalError(message)
+    signal.throwIfAborted()
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)))
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    reader.releaseLock()
   }
 }
 
@@ -184,22 +208,24 @@ export function createProjectlessFetch(root: string, endpoint: ProjectlessEndpoi
     if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
       return new Response('content type must be application/json', { status: 415 })
     }
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)])
     let body: unknown
     try {
-      body = await request.json()
-    } catch {
+      body = await readLimitedJson(request, endpoint === 'prepare-title' ? 8 * 1024 * 1024 : 64 * 1024, signal)
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) return new Response('request body too large', { status: 413 })
       return new Response('body is not JSON', { status: 400 })
     }
     const message = body as { type?: unknown, rpcId?: unknown, method?: unknown, payload?: unknown } | null
-    if (typeof message !== 'object' || message === null || message.type !== 'client-request' || typeof message.rpcId !== 'string') {
+    if (typeof message !== 'object' || message === null || message.type !== 'client-request' || !isOperationId(message.rpcId)) {
       return new Response('invalid client-request envelope', { status: 400 })
     }
     if (message.method !== method) {
-      return envelope(message.rpcId, badRequest(`method ${JSON.stringify(message.method)} does not match endpoint ${JSON.stringify(method)}`))
+      return envelope(message.rpcId, badRequest('Method does not match endpoint'))
     }
     const fields = { rpcId: message.rpcId, endpoint }
     if (endpoint !== 'log-event') runtime.diagnostics('rpc.started', fields)
-    const result = await dispatchProjectlessEndpoint(root, endpoint, message.payload, runtime, AbortSignal.any([request.signal, AbortSignal.timeout(60000)]))
+    const result = await dispatchProjectlessEndpoint(root, endpoint, message.payload, runtime, signal)
     if (endpoint !== 'log-event') {
       runtime.diagnostics(result.ok ? 'rpc.finished' : 'rpc.failed', {
         ...fields,
@@ -228,7 +254,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     ctx.effect(() => ctx.connection.fetch.register({
       path,
       methods: ['POST'],
-      requestBody: 'buffered',
+      requestBody: 'streaming',
       fetch: createProjectlessFetch(root, endpoint, runtime),
     }), `dsh-codexlike-projectless: ${path}`)
   }

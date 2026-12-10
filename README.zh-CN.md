@@ -4,25 +4,26 @@
 
 先写消息，首次发送时再创建项目目录。这个插件为 DeepSeek Harness 提供类似 Codex 的无项目会话体验，把会话目录按日期和主题组织起来。
 
-[下载 v1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/1.4.0) · [变更日志](CHANGELOG.md) · [验证报告](docs/1.4.0-验收报告.md)
+**2.0.0-rc.1 本地候选版** · [变更日志](CHANGELOG.md)
 
 ## 兼容版本
 
-**1.4.0 适配 Windows x64 DSH Desktop 0.2.2-rc.3**，仅限原版、`dirty=false` 的精确构建 `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b`。适配层会核对实际构建号和原版模块指纹。
+**2.0.0-rc.1 适配 Windows x64 DSH Desktop 0.2.2-rc.5**，仅限原版、`dirty=false` 的精确构建 `3f85d888b1297107937d9bd5b853f7e733e179a4`。适配层会核对实际构建号和原版模块指纹。
 
 | DSH Desktop | 插件版本 | 说明 |
 | --- | --- | --- |
-| 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | 仅限上述 Windows x64 精确构建 |
+| 0.2.2-rc.5 | 2.0.0-rc.1 | 上述 Windows x64 精确构建 |
+| 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.2 | [1.1.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.1.0) | 使用对应发行说明中的已验证构建 |
 | 其他构建或平台 | 未验证 | 不应绕过兼容性检查 |
 
-1.x 已把运行时适配层放进插件包，使用时无需单独安装器、Node.js 或改写 app.asar。曾安装 0.x 归档补丁的用户，需先按原安装记录恢复原版应用，再迁移插件。
+运行时适配层随插件包安装，使用时无需单独安装器、Node.js 或改写 app.asar。曾安装 0.x 归档补丁的用户，需先按原安装记录恢复原版应用，再迁移插件。
 
 ## 安装与更新
 
-1. 下载 [dsh-codexlike-projectless-1.4.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.4.0/dsh-codexlike-projectless-1.4.0.tgz) 与 [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.4.0/SHA256SUMS)。
+1. 准备本地候选包 `dsh-codexlike-projectless-2.0.0-rc.1.tgz` 和随附的 `SHA256SUMS`。
 2. 核对包的 SHA-256，再通过 DSH 官方插件管理器导入本地包。
 3. 正常退出并重新打开整个 DSH。热启用可能显示“请正常重启应用”。
 4. 在 **设置 → 通用 → 无项目会话** 中选择工作区根目录并保存，确认运行时状态已就绪。
@@ -30,10 +31,10 @@
 PowerShell 校验命令：
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-1.4.0.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-2.0.0-rc.1.tgz -Algorithm SHA256
 ```
 
-将结果与 `SHA256SUMS` 比较。从 Desktop 0.2.1-rc.5 和插件 1.3.0 升级时，使用备份的配置副本检查会话历史和已保存的根目录。重启前先保存未发送草稿。
+将结果与 `SHA256SUMS` 比较。从 Desktop 0.2.2-rc.3 和插件 1.4.0 升级时，使用备份的配置副本检查会话历史和已保存的根目录。重启前先保存未发送草稿。
 
 停用或卸载通过官方管理器操作，会释放插件的运行时包装，保留已经创建的会话、目录和用户文件。操作前请自行保存未发送正文。旧安装器留下的 `link:` 副本应先通过管理器移除，再导入发布包。
 
@@ -49,9 +50,9 @@ Get-FileHash .\dsh-codexlike-projectless-1.4.0.tgz -Algorithm SHA256
 1. DSH 原生标题服务使用所选模型生成主题；失败时使用原生回退标题。
 2. 插件创建 `根目录/YYYY-MM-DD/主题`，重名时追加 `_2`、`_3`，再创建一个真实 Session。
 3. 正文、附件和所选控制项经原生发送链路提交。
-4. 确认接收后注销临时 Workspace，保留 Session、目录、cwd 和历史，会话进入“未分组”。
+4. 确认接收后打开会话，后台注销临时 Workspace。会话随后归入「未分组」，原目录、cwd 和历史随会话保留。
 
-原生输入框、项目按钮和 Agent 模式栏保持原位；已发送页保留原生布局，不额外插入项目栏。发送结果无法确认时，插件禁止重发并保留不确定资源，等待原生持久会话状态对账。清理失败会锁定草稿，清理重试不会再次发送消息。
+原生输入框、项目按钮和 Agent 模式栏保持原位；已发送页保留原生布局，不额外插入项目栏。发送结果无法确认时，插件禁止重发并保留不确定资源，等待原生持久会话状态对账。「查看会话」可打开当前记录。清理失败时使用「重试清理」，即可从失败的资源操作继续。
 
 ## 工作区根目录
 
@@ -83,7 +84,7 @@ Get-FileHash .\dsh-codexlike-projectless-1.4.0.tgz -Algorithm SHA256
 
 ## 验证与限制
 
-1.4.0 适配 DSH 0.2.2-rc.3 的项目选择器、输入框、首发确认和附件上传。“未分组”新建按钮在本行悬停或键盘聚焦时显示。已通过类型检查、**91 项自动化测试**和构建，隔离 Desktop 的验证范围见报告。 [验证报告](docs/1.4.0-验收报告.md)
+2.0.0-rc.1 的宿主构建、平台检查和隔离 Desktop 验证范围见随包验收报告。
 
 - 草稿正文、引用、附件和控制项仅在客户端内存中保留，不跨刷新、关闭或重启保存。项目选择和保存的根目录可以持久化。
 - Git Graph 0.4.6、其他第三方插件组合和宿主安装程序覆盖升级不在本候选版的验证范围内。

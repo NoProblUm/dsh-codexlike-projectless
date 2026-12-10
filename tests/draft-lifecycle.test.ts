@@ -72,7 +72,7 @@ test('global new inherits current project; projectless stays local and explicit 
   const errors: unknown[] = []
   try {
     const drafts = installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => { errors.push(error) }, {
-      admission: () => undefined, beginFirstSend() {},
+      admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {},
     })
     await flush()
     assert.match(current, /^projectless-draft-/)
@@ -186,7 +186,7 @@ test('concurrent requests during first draft creation share one draft and keep t
   }
   const errors: unknown[] = []
   try {
-    installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => errors.push(error), { admission: () => undefined, beginFirstSend() {} })
+    installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => errors.push(error), { admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {} })
     const first = { prompt: 'first', whenDraftExists: 'append' }
     const second = { prompt: 'second', whenDraftExists: 'replace' }
     assert.equal(handlers.get('projectless/new-session')!(undefined, undefined, first), true)

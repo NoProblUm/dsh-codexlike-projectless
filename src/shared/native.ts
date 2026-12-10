@@ -28,8 +28,6 @@ export type NativeConversation = IConversation & {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'projectless/label'(): string | undefined
-    'projectless/detach-pending'(sessionId: SessionId): boolean | undefined
-    'projectless/retry-detach'(sessionId: SessionId): Promise<void> | undefined
     'projectless/open-draft'(): Promise<void> | undefined
     'projectless/restore-draft'(): Promise<void> | undefined
     'projectless/new-session'(workspaceId?: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, currentSessionId?: SessionId, options?: import('@deepseek-ai/dsh-client-ui-workspace/client').StartSessionOptions): true | undefined

@@ -24,7 +24,7 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   let active = true
   try {
     const archive = process.argv.map(arg => /^(.*?\.asar)(?:[/\\]|$)/i.exec(arg)?.[1]).find(Boolean)
-    if (process.platform !== 'win32' || !archive) throw new Error(`仅支持已验证的 Windows Desktop ${TARGET_DSH_VERSION} 构建`)
+    if (process.platform !== 'win32' || process.arch !== 'x64' || !archive) throw new Error(`仅支持已验证的 Windows x64 Desktop ${TARGET_DSH_VERSION} 构建`)
     const manifest = JSON.parse(readFileSync(join(archive, 'package.json'), 'utf8'))
     status.build = manifest.dshBuildCommit ?? 'unknown'
     assertTargetManifest(manifest)
@@ -42,6 +42,7 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
       const item = bound.get(session.id)
       if (!item || event.data.source.kind !== 'user') return original.apply(receiver, args)
       bound.delete(session.id)
+      if (item.expires < Date.now()) return original.apply(receiver, args)
       return Promise.resolve().then(() => {
         if (!active || !receiver.serviceActive() || receiver.ctx.sessions.get(session.id) !== session) return
         for (const [type, data] of item.events) session.append(type, { ...data, messageSeqs: [event.seq] })
@@ -59,13 +60,14 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         const registration = service.registration
         if (registration && !registration.closing) {
           try {
-            result = await service.track(registration.provider.generate({ session: { id: sessionId, append: (type: string, data: unknown) => events.push([type, data]) }, messages, route, signal: AbortSignal.any([signal, service.lifetime.signal]) }), registration)
-            result = service.validateResult(result, messages)
+            const generated = await service.track(registration.provider.generate({ session: { id: sessionId, append: (type: string, data: unknown) => events.push([type, data]) }, messages, route, signal: AbortSignal.any([signal, service.lifetime.signal]) }), registration)
+            result = service.validateResult(generated, messages)
             source = { kind: 'provider', provider: registration.provider.id, ...result.model ? { model: result.model } : {} }
           } catch (error) {
             signal.throwIfAborted()
             service.lifetime.signal.throwIfAborted()
-            service.ctx.logger.warn('projectless title provider failed; using native fallback: ' + String(error))
+            events.length = 0
+            service.ctx.logger.warn('projectless title provider failed; using native fallback')
           }
         }
         signal.throwIfAborted()
@@ -79,11 +81,14 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         return { token, title: textTitle, sessionId: sessionId as PreparedTitle['sessionId'], source: source.kind }
       },
       bindProjectlessTitle(sessionId, token) {
+        if (active && bound.get(sessionId)?.token === token) return
         const item = prepared.get(token)
         if (!active || !item || item.sessionId !== sessionId || item.expires < Date.now()) throw new Error('Prepared title expired or belongs to another Session')
         if (!service.ctx.sessions.get(sessionId)) throw new Error('Final Session does not exist')
         prepared.delete(token)
-        bound.set(sessionId, item)
+        for (const [id, entry] of bound) if (entry.expires < Date.now()) bound.delete(id)
+        if (bound.size >= 64) throw new Error('Too many pending projectless titles')
+        bound.set(sessionId, { ...item, token })
       },
     }
     ctx.effect(() => () => { active = false; prepared.clear(); bound.clear(); for (const dispose of disposers.reverse()) dispose(); installations.delete(key) })
@@ -102,12 +107,13 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   }
 }
 
-// Module fingerprints from the verified 0.2.2-rc.3 Desktop archive.
-// Archive SHA-256: 14cfd81c9135bf0afb89417543c94f9ecfe09266574452a9b106890c698725ae.
+// Both verified Windows x64 0.2.2-rc.5 archives carry this build and module set.
 const TARGET_MODULES: Record<string, string> = {
   'dsh-client-file-upload/lib/client.js': '57e8b8c03c98f1a59b03a0a7b9c8fd0b70d48724961dd68a4aef49c4bf860b96',
   'dsh-api-gateway/lib/client.browser.js': '3b505de5bca1cd96de580895ce752384e572eb4ffefbe1684f0c65b1c6ade7c8',
   'dsh-api-session-controller/lib/client.js': 'e9af25a01168a8405730c107471cbd6befccfab3294e793b10e1467c57255852',
+  'dsh-api-workspace-controller/lib/client.js': '70b58daaf44c3c3e7cd0bf9674a1c8a68d612e53338f59eaa891c7bac588021b',
+  'dsh-client-connection/lib/index.js': '0ebcca7583e082716f79b0b55bc1749d48269cc8db2989b043b321b57abd3684',
   'dsh-api-gateway/lib/index.js': '91abae7edfaa2bf3154680829e77b1f341aa01ba9094795aa70b96ff3e15f52b',
   'dsh-client-ui-conversation/lib/client.js': '2c3c39fddb37df9ee1168c279259aebb7cf484651a7e978ce9baaaf24d142a60',
   'dsh-client-ui-workspace/lib/client.js': '9695de66609c6fbe0857da1d1b4b7456a543b962bf1c19ab210ec5ef688cf9c7',

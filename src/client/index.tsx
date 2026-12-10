@@ -28,7 +28,6 @@ import {
 import {
   PROJECTLESS_ENTRY_ID,
   createProjectlessRegistry,
-  isProjectlessPath,
   requestProjectlessSettings,
   resolvePickerSelection,
 } from './session.ts'
@@ -347,7 +346,7 @@ export function apply(ctx: Context): void {
 function RuntimeSettings(props: Parameters<typeof ProjectlessSettings>[0] & { adapter: ReturnType<typeof activateClientRuntime> }) {
   const [status, setStatus] = useState(props.adapter.getStatus)
   useEffect(() => props.adapter.subscribeStatus(() => setStatus(props.adapter.getStatus())), [props.adapter])
-  return <><p role="status">{status.reason}</p><ProjectlessSettings {...props} /></>
+  return <><p role="status">{status.reason}</p><ProjectlessSettings {...props} enabled={status.state === 'ready'} /></>
 }
 
 function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClientRuntime>): void {
@@ -359,19 +358,20 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
   let loggingFailed = false
   const diagnostics: DiagnosticSink = (event, fields = {}) => {
     if (!diagnosticsEnabled || loggingFailed) return
-    console.debug(`[${PACKAGE_ID}] ${event}`, fields)
+    const { path: _path, ...metadata } = fields
+    console.debug(`[${PACKAGE_ID}] ${event}`, metadata)
     try {
-      void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('log-event'), { event, fields }).then(result => {
+      void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('log-event'), { event, fields: metadata }).then(result => {
         if (!result.ok) throw new Error('diagnostic RPC failed')
       }).catch(() => { loggingFailed = true })
     } catch { loggingFailed = true }
   }
   const onError = (error: unknown): void => {
-    console.error(error)
+    console.error(PACKAGE_ID, diagnosticErrorCode(error))
     diagnostics('client.failed', { code: diagnosticErrorCode(error) })
   }
   const isProjectlessWorkspace = (workspace: WorkspaceView): boolean => (
-    pendingWorkspaceIds.has(workspace.workspaceId) || registry.has(workspace.workspaceId) || isProjectlessPath(workspace.path)
+    pendingWorkspaceIds.has(workspace.workspaceId) || registry.has(workspace.workspaceId)
   )
   const directoryFlow: HostObservable<boolean> = {
     getSnapshot: () => ctx.slots.entries(DIRECTORY_FLOW).length > 0,
@@ -387,7 +387,7 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
     // to archive its Sessions merely from an empty-looking workspace.
     return () => { disposed = true }
   }, `${PACKAGE_ID}: diagnostics settings`)
-  const drafts = installProjectlessDrafts(ctx, host, pendingWorkspaceIds, diagnostics, onError, adapter)
+  const drafts = installProjectlessDrafts(ctx, host, pendingWorkspaceIds, diagnostics, onError, adapter, registry)
   ctx.on('projectless/is-session', drafts.isProjectlessSession)
   ctx.on('projectless/label', () => ctx.locale.bind(PROJECTLESS_LOCALE_NS)('picker.projectless'))
   ctx.on('projectless/open-draft', () => drafts.start().then(() => {}))

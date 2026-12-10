@@ -1,150 +1,86 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
-import {
-  createProjectlessDirectory,
-  directoryHasNoUserEntries,
-  localDateName,
-  removeUnusedProjectlessDirectory,
-  sessionDirectoryName,
-} from '../src/host/directories.ts'
-import { isIgnorableDirectoryEntry } from '../src/shared/paths.ts'
+import { localDateName } from '../src/host/directories.ts'
+import { captureDirectoryRoot, createDirectoryOperations } from '../src/host/operations.ts'
 
-test('formats local date and sortable session directory names', () => {
-  const now = new Date(2026, 7, 18, 3, 4, 5)
-  assert.equal(localDateName(now), '2026-08-18')
-  assert.equal(sessionDirectoryName(now, 'a1b2c3d4'), 'session-03-04-05-a1b2c3d4')
+async function sandbox(t: { after(cleanup: () => Promise<void>): void }) {
+  const root = await mkdtemp(join(tmpdir(), 'projectless-operations-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return root
+}
+
+test('uses the Host local date, allocates one directory per operation, and never adopts an existing directory', async t => {
+  const root = await sandbox(t)
+  const captured = await captureDirectoryRoot(join(root, 'tasks'))
+  const operations = createDirectoryOperations()
+  operations.register('first', 'session-1', 'SQLite建表', captured)
+  operations.register('second', 'session-2', 'SQLite建表', captured)
+  const [first, replay, second] = await Promise.all([
+    operations.allocate('first'), operations.allocate('first'), operations.allocate('second'),
+  ])
+  assert.equal(replay, first)
+  assert.deepEqual(new Set([first, second]), new Set([
+    join(captured.path, localDateName(new Date()), 'SQLite建表'),
+    join(captured.path, localDateName(new Date()), 'SQLite建表_2'),
+  ]))
+  assert.equal(await operations.rollback('first'), 'removed')
+  assert.equal(await operations.rollback('first'), 'removed')
+  assert.equal((await stat(second)).isDirectory(), true)
+  await assert.rejects(operations.allocate('first'), /已结束/)
 })
 
-test('creates the requested date/session hierarchy on the Host', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    const result = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 5),
-      'a1b2c3d4',
-    )
-    assert.equal(result, join(temporaryRoot, '2026-08-18', 'session-03-04-05-a1b2c3d4'))
-    assert.equal((await stat(result)).isDirectory(), true)
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
+test('keeps committed, unowned, and nonempty directories including hidden entries', async t => {
+  const root = await sandbox(t)
+  const captured = await captureDirectoryRoot(root)
+  const operations = createDirectoryOperations()
+  operations.register('first', 'session-1', 'committed', captured)
+  const committed = await operations.allocate('first')
+  await operations.commit('first')
+  await operations.commit('first')
+  await assert.rejects(operations.rollback('first'), /已经接收/)
+  await assert.rejects(createDirectoryOperations().rollback('first'), /无效/)
+  assert.equal((await stat(committed)).isDirectory(), true)
+  operations.register('second', 'session-2', 'files', captured)
+  const nonempty = await operations.allocate('second')
+  await writeFile(join(nonempty, '.DS_Store'), 'existing')
+  assert.equal(await operations.rollback('second'), 'retained')
+  assert.deepEqual(await readdir(nonempty), ['.DS_Store'])
 })
 
-test('rejects a relative configured root', async () => {
-  await assert.rejects(
-    createProjectlessDirectory('Documents/DSH', new Date(2026, 7, 18), '01020304'),
-    /absolute path/,
-  )
+test('keeps an empty replacement with the same path and rejects date directory junctions', async t => {
+  const root = await sandbox(t)
+  const captured = await captureDirectoryRoot(root)
+  const operations = createDirectoryOperations()
+  operations.register('first', 'session-1', 'replace', captured)
+  const path = await operations.allocate('first')
+  await rename(path, path + '-original')
+  await mkdir(path)
+  await assert.rejects(operations.allocate('first'), /已更改/)
+  assert.equal(await operations.rollback('first'), 'retained')
+  assert.equal((await stat(path)).isDirectory(), true)
+
+  const date = dirname(path)
+  await rename(date, date + '-original')
+  const outside = join(root, 'other')
+  await mkdir(outside)
+  await symlink(outside, date, process.platform === 'win32' ? 'junction' : 'dir')
+  operations.register('second', 'session-2', 'escape', captured)
+  await assert.rejects(operations.allocate('second'), /重定向/)
+  assert.deepEqual(await readdir(outside), [])
 })
 
-test('removes an unused empty projectless directory and its empty date parent', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    const created = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 5),
-      'a1b2c3d4',
-    )
-    assert.equal(await directoryHasNoUserEntries(created), true)
-    assert.equal(await removeUnusedProjectlessDirectory(temporaryRoot, created), 'removed')
-    await assert.rejects(stat(created), { code: 'ENOENT' })
-    await assert.rejects(stat(join(temporaryRoot, '2026-08-18')), { code: 'ENOENT' })
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('isIgnorableDirectoryEntry only matches OS metadata, not user hidden files', () => {
-  assert.equal(isIgnorableDirectoryEntry('.DS_Store'), true)
-  assert.equal(isIgnorableDirectoryEntry('._icon'), true)
-  assert.equal(isIgnorableDirectoryEntry('Thumbs.db'), true)
-  assert.equal(isIgnorableDirectoryEntry('.gitignore'), false)
-  assert.equal(isIgnorableDirectoryEntry('notes.txt'), false)
-})
-
-test('removes a directory that only contains .DS_Store', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    const created = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 5),
-      'a1b2c3d4',
-    )
-    await writeFile(join(created, '.DS_Store'), '')
-    await writeFile(join(temporaryRoot, '2026-08-18', '.DS_Store'), '')
-    assert.equal(await directoryHasNoUserEntries(created), true)
-    assert.equal(await removeUnusedProjectlessDirectory(temporaryRoot, created), 'removed')
-    await assert.rejects(stat(created), { code: 'ENOENT' })
-    await assert.rejects(stat(join(temporaryRoot, '2026-08-18')), { code: 'ENOENT' })
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('retains a directory that contains user files', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    const withNotes = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 5),
-      'a1b2c3d4',
-    )
-    await writeFile(join(withNotes, '.DS_Store'), '')
-    await writeFile(join(withNotes, 'notes.txt'), 'keep me')
-    assert.equal(await directoryHasNoUserEntries(withNotes), false)
-    assert.equal(await removeUnusedProjectlessDirectory(temporaryRoot, withNotes), 'retained')
-    assert.equal((await stat(withNotes)).isDirectory(), true)
-    assert.equal((await stat(join(withNotes, 'notes.txt'))).isFile(), true)
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('does not remove a date parent that still has another session directory', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    const first = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 5),
-      'a1b2c3d4',
-    )
-    const sibling = await createProjectlessDirectory(
-      temporaryRoot,
-      new Date(2026, 7, 18, 3, 4, 6),
-      'ffffffff',
-    )
-    assert.equal(await directoryHasNoUserEntries(first), true)
-    assert.equal(await removeUnusedProjectlessDirectory(temporaryRoot, first), 'removed')
-    await assert.rejects(stat(first), { code: 'ENOENT' })
-    assert.equal((await stat(sibling)).isDirectory(), true)
-    assert.equal((await stat(join(temporaryRoot, '2026-08-18'))).isDirectory(), true)
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('rejects unmanaged paths and reports an already-missing session directory', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-codexlike-projectless-'))
-  try {
-    await assert.rejects(
-      removeUnusedProjectlessDirectory(temporaryRoot, join(temporaryRoot, 'not-a-session')),
-      /not a projectless session directory/,
-    )
-    await assert.rejects(
-      removeUnusedProjectlessDirectory(temporaryRoot, 'relative/session'),
-      /absolute path/,
-    )
-    assert.equal(
-      await removeUnusedProjectlessDirectory(
-        temporaryRoot,
-        join(temporaryRoot, '2026-08-18', 'session-03-04-05-deadbeef'),
-      ),
-      'absent',
-    )
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
+test('only the Session tied to a live operation can bind its prepared title', async t => {
+  const root = await sandbox(t)
+  const operations = createDirectoryOperations()
+  operations.register('first', 'session-1', 'topic', await captureDirectoryRoot(root))
+  let bound = 0
+  const bind = () => { bound++ }
+  await assert.rejects(operations.bind('first', 'session-1', bind), /不匹配/)
+  await operations.allocate('first')
+  await assert.rejects(operations.bind('first', 'session-2', bind), /不匹配/)
+  await operations.bind('first', 'session-1', bind)
+  assert.equal(bound, 1)
 })

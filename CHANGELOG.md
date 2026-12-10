@@ -1,5 +1,21 @@
 # Changelog / 变更日志
 
+## 2.0.0-rc.1 - 2026-12-10
+
+### 简体中文
+
+- 适配官方 Windows x64 DSH Desktop 0.2.2-rc.5 构建，统一宿主兼容检查。
+- 确认接收后立即打开会话，在后台注销暂用工作区。结果不明时可打开会话核对。取消或明确拒绝后可从失败的清理步骤继续。
+- 使用 Host 发放的首发令牌分配及回滚目录，核验目录身份，保留已有文件和来源不明的目录。
+- 未选定可用模型时仍可通过原生入口撰写无项目草稿，提交前再选择模型。
+
+### English
+
+- Support the verified official Windows x64 DSH Desktop 0.2.2-rc.5 build.
+- Open the conversation at native acceptance and detach its temporary workspace in the background. Inspect uncertain submissions and retry failed cleanup steps independently.
+- Use Host-issued first-send tokens for directory allocation and rollback. Check directory identity and preserve directories with existing files or unknown ownership.
+- Open and compose a projectless draft before choosing an available model.
+
 ## 1.4.0 - 2026-11-18
 
 ### 简体中文

@@ -17,6 +17,13 @@ const root = join(run, 'workspaces')
 const log = join(run, 'trace.log')
 const logger = createDiagnosticLogger(log, true, error => { console.error(error) })
 const runtime = createProjectlessRuntime(logger.emit, true)
+runtime.status = { state: 'ready', reason: '', adapter: 'fixture', version: '', build: '', missingCapabilities: [] }
+runtime.nativeTitle = {
+  async prepareProjectlessTitle(_text, _route, id) {
+    return { title: 'SQLite建表', sessionId: id as SessionId, token: 'title-' + id, source: 'fallback' }
+  },
+  bindProjectlessTitle() {},
+}
 let rpcNumber = 0
 async function rpc(endpoint: ProjectlessEndpoint, payload: unknown): Promise<Record<string, unknown>> {
   const method = `dsh-codexlike-projectless/${endpoint}`
@@ -49,25 +56,31 @@ const receipt = await createAndSendProjectlessSession(host, {
   open() { opened = true },
   list: { getSnapshot: () => ({ byId: { [sessionId]: { blank: false } } }), subscribe: () => () => {} },
 }, Object.freeze({ text: '仅用于测试日志：创建 SQLite 表', attachmentIds: [] }), {
-  // The real rc.2 model and pre-session input integration are intentionally not simulated as working.
-  async prepareTitle() { return { title: 'SQLite建表', source: 'test-fixture' } },
-  async provisionDirectory(title) { return (await rpc('create-directory', { title, untitled: '未命名' })).path as string },
-  async bindPreparedTitle() {},
+  async prepareTitle(input) {
+    return await rpc('prepare-title', { text: input.text, route: { provider: 'fixture', model: 'fixture' }, sessionId }) as { title: string, token: string }
+  },
+  async provisionDirectory({ token }) { return (await rpc('create-directory', { token })).path as string },
+  async bindPreparedTitle(id, { token }) { await rpc('bind-title', { sessionId: id, token }) },
   async send() {
     await writeFile(join(workspacePath, 'output.txt'), '模拟产物：仅验证工作目录和日志，不代表 Agent 已执行。\n', 'utf8')
     return 'accepted'
   },
-  async removeDirectory(path) { await rpc('remove-directory', { path }) },
+  async removeDirectory({ token }) { await rpc('remove-directory', { token }) },
+  async commitDirectory({ token }) { await rpc('commit-directory', { token }) },
   isCurrentTarget: () => false,
   onError(error) { throw error },
 }, createProjectlessRegistry(), new Set(), logger.emit)
 
 assert.equal(receipt.acceptance, 'accepted')
+await receipt.accept()()
 assert.equal(registered, false)
 assert.equal(opened, false, 'background completion must not select the view')
-assert.equal((await rpc('remove-directory', { path: workspacePath })).result, 'retained')
-const sibling = (await rpc('create-directory', { title: 'SQLite建表', untitled: '未命名' })).path as string
+assert.equal(await readFile(join(workspacePath, 'output.txt'), 'utf8').then(Boolean), true)
+const { token } = await rpc('prepare-title', { text: '', route: { provider: 'fixture', model: 'fixture' }, sessionId: 'test-session-2' })
+const sibling = (await rpc('create-directory', { token })).path as string
 assert.equal(sibling, workspacePath + '_2')
+await writeFile(join(sibling, 'existing.txt'), 'keep')
+assert.equal((await rpc('remove-directory', { token })).result, 'retained')
 await logger.flush()
 const entries = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
 assert.ok(entries.some(entry => entry.event === 'workspace.detached'))

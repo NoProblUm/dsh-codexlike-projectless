@@ -4,25 +4,26 @@
 
 Write first, choose a project later. This plugin adds Codex-like no-project conversations to DeepSeek Harness: compose a local draft, then create a working directory organized by date and topic on the first send.
 
-[Download v1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/1.4.0) · [Changelog](CHANGELOG.md) · [Validation report](docs/1.4.0-验收报告.md)
+**2.0.0-rc.1 local candidate** · [Changelog](CHANGELOG.md)
 
 ## Compatibility
 
-**1.4.0 targets Windows x64 DSH Desktop 0.2.2-rc.3**, exact clean build `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b`. The adapter checks the host build and module fingerprints at runtime.
+**2.0.0-rc.1 targets Windows x64 DSH Desktop 0.2.2-rc.5**, exact clean build `3f85d888b1297107937d9bd5b853f7e733e179a4`. The adapter checks the host build and module fingerprints at runtime.
 
 | DSH Desktop | Plugin version | Notes |
 | --- | --- | --- |
-| 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | Exact Windows x64 build above |
+| 0.2.2-rc.5 | 2.0.0-rc.1 | Exact Windows x64 build above |
+| 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | Use that release's verified build |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | Use that release's verified build |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | Use that release's verified build |
 | 0.2.1-rc.2 | [1.1.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.1.0) | Use that release's verified build |
 | Other builds or platforms | Not validated | Do not bypass the compatibility check |
 
-The 1.x adapter is included in the plugin package. There is no separate installer, Node.js requirement for users, or app.asar modification. If you installed a patched 0.x version, restore the original application using its installation record before migrating.
+The runtime adapter is included in the plugin package. There is no separate installer, Node.js requirement for users, or app.asar modification. If you installed a patched 0.x version, restore the original application using its installation record before migrating.
 
 ## Install or update
 
-1. Download [dsh-codexlike-projectless-1.4.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.4.0/dsh-codexlike-projectless-1.4.0.tgz) and [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.4.0/SHA256SUMS).
+1. Locate the local candidate `dsh-codexlike-projectless-2.0.0-rc.1.tgz` and its accompanying `SHA256SUMS`.
 2. Verify the archive's SHA-256, then import the local package through DSH's official plugin manager.
 3. Quit and reopen the entire DSH application normally. A hot enable may show a restart-required status.
 4. Under **Settings → General → No-project conversations**, choose a workspace root and save it. Check that the runtime status is ready.
@@ -30,10 +31,10 @@ The 1.x adapter is included in the plugin package. There is no separate installe
 To check the download in PowerShell:
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-1.4.0.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-2.0.0-rc.1.tgz -Algorithm SHA256
 ```
 
-Match the hash with `SHA256SUMS`. For an upgrade from Desktop 0.2.1-rc.5 with plugin 1.3.0, use a backup copy of the profile to check that history and the saved root are preserved. Save unsent drafts before restarting.
+Match the hash with `SHA256SUMS`. For an upgrade from Desktop 0.2.2-rc.3 with plugin 1.4.0, use a backup copy of the profile to check that history and the saved root are preserved. Save unsent drafts before restarting.
 
 Disable or uninstall through the official manager. This releases the plugin's runtime wrappers while preserving created conversations, directories and user files. Save unsent draft content before disabling or removing it. An old `link:` installation should be removed through the manager before importing the package.
 
@@ -49,9 +50,9 @@ Before first send, the draft creates no host Session, Workspace or task director
 1. DSH's built-in title service generates a topic using the selected model, with the native fallback if title generation fails.
 2. The plugin creates `ROOT/YYYY-MM-DD/topic`, adding `_2`, `_3`, etc. for collisions, and creates one real Session.
 3. The native send path receives the text, attachments and selected controls.
-4. After acceptance, the temporary Workspace registration is removed. The Session, directory, cwd and history remain; the conversation appears under Ungrouped.
+4. After acceptance, the conversation opens immediately and the temporary Workspace is removed in the background. The conversation moves under Ungrouped with its directory, cwd and history.
 
-The native composer, project control and Agent mode row stay in place. Sent conversations keep their native layout without an extra project bar. If acceptance cannot be confirmed, the plugin blocks resending and preserves uncertain resources while awaiting native persistent Session state. A cleanup failure locks the draft; cleanup retries do not send the message again.
+The native composer, project control and Agent mode row stay in place. Sent conversations keep their native layout without an extra project bar. If acceptance cannot be confirmed, the plugin blocks resending and preserves uncertain resources while awaiting native persistent Session state. Use Open conversation to inspect an uncertain send. If cleanup fails, Retry cleanup resumes the failed resource operation.
 
 ## Workspace root
 
@@ -83,7 +84,7 @@ General Settings lets you browse, save and inspect the effective workspace root.
 
 ## Validation and limits
 
-Version 1.4.0 adapts the workspace picker, composer, first-send confirmation and attachment uploads for DSH 0.2.2-rc.3. The Ungrouped sidebar action appears on row hover or keyboard focus. The build, type checking and **91 automated tests** passed. See the report for the scope of the isolated Desktop tests. [Validation report](docs/1.4.0-验收报告.md)
+The candidate's accompanying report records the exact host build, platform checks, and scope of the isolated Desktop tests.
 
 - Draft text, references, attachments and editor controls live in client memory and do not survive refresh, closing or restart. The selected project and saved root persist.
 - Git Graph 0.4.6, other third-party combinations and host-installer overwrite upgrades are outside this candidate's validation scope.

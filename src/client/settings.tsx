@@ -6,8 +6,8 @@ import { PROJECTLESS_LOCALE_NS } from './locales.ts'
 import { requestProjectlessRoot } from './session.ts'
 import { PROJECTLESS_RPC_CHANNEL, projectlessEndpoint } from '../shared/rpc.ts'
 
-export function ProjectlessSettings({ rpc, browse, t }: PropsLocale<typeof PROJECTLESS_LOCALE_NS> & {
-  rpc: ClientConnectionRpc, browse(): Promise<string | null>
+export function ProjectlessSettings({ rpc, browse, t, enabled }: PropsLocale<typeof PROJECTLESS_LOCALE_NS> & {
+  rpc: ClientConnectionRpc, browse(): Promise<string | null>, enabled?: boolean
 }) {
   const [path, setPath] = useState('')
   const [active, setActive] = useState('')
@@ -30,9 +30,9 @@ export function ProjectlessSettings({ rpc, browse, t }: PropsLocale<typeof PROJE
     <strong>{t('settings.title')}</strong>
     <label htmlFor="projectless-root">{t('settings.root')}</label>
     <div className="dsh-projectless-settings-controls">
-      <input id="projectless-root" value={path} disabled={busy} onChange={event => { setPath(event.target.value); setSaved(false) }} />
-      <Button disabled={busy} onClick={() => { void run(async () => { const chosen = await browse(); if (chosen !== null) setPath(chosen) }) }}>{t('settings.browse')}</Button>
-      <Button disabled={busy || path.trim() === ''} onClick={() => { void run(async () => {
+      <input id="projectless-root" value={path} disabled={busy || !enabled} onChange={event => { setPath(event.target.value); setSaved(false) }} />
+      <Button disabled={busy || !enabled} onClick={() => { void run(async () => { const chosen = await browse(); if (chosen !== null) setPath(chosen) }) }}>{t('settings.browse')}</Button>
+      <Button disabled={busy || !enabled || path.trim() === ''} onClick={() => { void run(async () => {
         const result = await rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('save-root'), { path: path.trim() })
         if (!result.ok) throw new Error(result.error.message)
         const root = (result.value as { root: string }).root

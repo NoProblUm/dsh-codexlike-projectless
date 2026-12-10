@@ -14,12 +14,13 @@ in an issue.
 
 The Host operation that creates directories is exposed as exact Fetch routes
 under DSH's shared `/api` Connection channel, behind its Host/Origin fence and
-browser authentication. The workspace root can be configured through the
-authenticated settings API. Topic directory names are sanitized and constrained
-under the configured root; existing symlinks and path escapes are rejected.
-Rollback removes only directories allocated by the current operation when empty.
+browser authentication. Plugin routes cap JSON request bodies at 8 MiB for
+title preparation and 64 KiB for other operations. The Host pins the workspace
+root when preparing a title and uses an operation token for allocation and
+rollback. It checks the identity of the directory and its parents before
+rollback and uses a nonrecursive removal of the task directory. Files and
+directories of unknown ownership are retained.
 
-Native installation is limited to DSH Desktop 0.2.0-rc.2 and checks archive hashes,
-paired plugin versions and optional compatibility patches before replacement.
-Keep installation backups for restoration. DSH archives, user profiles and model
-logs are excluded from this repository and its release assets.
+The plugin checks the DSH Desktop 0.2.2-rc.5 build and module fingerprints at
+runtime. The DSH plugin manager installs the bundle. DSH archives, user
+profiles and model logs stay outside release assets.
