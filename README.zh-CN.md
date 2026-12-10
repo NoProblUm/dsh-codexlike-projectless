@@ -4,15 +4,15 @@
 
 先写消息，首次发送时再创建项目目录。这个插件为 DeepSeek Harness 提供类似 Codex 的无项目会话体验，把会话目录按日期和主题组织起来。
 
-**2.0.0-rc.1 本地候选版** · [变更日志](CHANGELOG.md)
+[下载 v2.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v2.0.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/2.0.0) · [变更日志](CHANGELOG.md) · [验收报告](docs/2.0.0-验收报告.md)
 
 ## 兼容版本
 
-**2.0.0-rc.1 适配 Windows x64 DSH Desktop 0.2.2-rc.5**，仅限原版、`dirty=false` 的精确构建 `3f85d888b1297107937d9bd5b853f7e733e179a4`。适配层会核对实际构建号和原版模块指纹。
+**2.0.0 适配 Windows x64 DSH Desktop 0.2.2-rc.5**，仅限原版、`dirty=false` 的精确构建 `3f85d888b1297107937d9bd5b853f7e733e179a4`。适配层会核对实际构建号和原版模块指纹。
 
 | DSH Desktop | 插件版本 | 说明 |
 | --- | --- | --- |
-| 0.2.2-rc.5 | 2.0.0-rc.1 | 上述 Windows x64 精确构建 |
+| 0.2.2-rc.5 | 2.0.0 | 上述 Windows x64 精确构建 |
 | 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | 使用对应发行说明中的已验证构建 |
@@ -23,7 +23,7 @@
 
 ## 安装与更新
 
-1. 准备本地候选包 `dsh-codexlike-projectless-2.0.0-rc.1.tgz` 和随附的 `SHA256SUMS`。
+1. 下载 [dsh-codexlike-projectless-2.0.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/dsh-codexlike-projectless-2.0.0.tgz) 和 [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/SHA256SUMS)。
 2. 核对包的 SHA-256，再通过 DSH 官方插件管理器导入本地包。
 3. 正常退出并重新打开整个 DSH。热启用可能显示“请正常重启应用”。
 4. 在 **设置 → 通用 → 无项目会话** 中选择工作区根目录并保存，确认运行时状态已就绪。
@@ -31,7 +31,7 @@
 PowerShell 校验命令：
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-2.0.0-rc.1.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
 ```
 
 将结果与 `SHA256SUMS` 比较。从 Desktop 0.2.2-rc.3 和插件 1.4.0 升级时，使用备份的配置副本检查会话历史和已保存的根目录。重启前先保存未发送草稿。
@@ -84,10 +84,10 @@ Get-FileHash .\dsh-codexlike-projectless-2.0.0-rc.1.tgz -Algorithm SHA256
 
 ## 验证与限制
 
-2.0.0-rc.1 的宿主构建、平台检查和隔离 Desktop 验证范围见随包验收报告。
+宿主构建、自动化检查与隔离 Desktop 实测范围见[验收报告](docs/2.0.0-验收报告.md)。
 
 - 草稿正文、引用、附件和控制项仅在客户端内存中保留，不跨刷新、关闭或重启保存。项目选择和保存的根目录可以持久化。
-- Git Graph 0.4.6、其他第三方插件组合和宿主安装程序覆盖升级不在本候选版的验证范围内。
+- Git Graph 0.4.6、其他第三方插件组合和宿主安装程序覆盖升级仍待实测。
 - 需要真实 Session 或执行目录的工具、任务和命令，在首次消息创建真实会话之后使用。
 
 ## 开发

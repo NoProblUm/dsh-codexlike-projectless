@@ -1,5 +1,5 @@
 export const ADAPTER_ID = 'desktop-0.2.2-rc.5-3f85d888-runtime-2'
-export const RUNTIME_PACKAGE_VERSION = '2.0.0-rc.1'
+export const RUNTIME_PACKAGE_VERSION = '2.0.0'
 export const TARGET_DSH_VERSION = '0.2.2-rc.5'
 export const TARGET_BUILD = '3f85d888b1297107937d9bd5b853f7e733e179a4'
 export type RuntimeState = 'checking' | 'restart-required' | 'ready' | 'unsupported' | 'conflict' | 'failed'

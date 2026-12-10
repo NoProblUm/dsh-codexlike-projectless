@@ -4,15 +4,15 @@
 
 Write first, choose a project later. This plugin adds Codex-like no-project conversations to DeepSeek Harness: compose a local draft, then create a working directory organized by date and topic on the first send.
 
-**2.0.0-rc.1 local candidate** · [Changelog](CHANGELOG.md)
+[Download v2.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v2.0.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/2.0.0) · [Changelog](CHANGELOG.md) · [Validation report](docs/2.0.0-验收报告.md)
 
 ## Compatibility
 
-**2.0.0-rc.1 targets Windows x64 DSH Desktop 0.2.2-rc.5**, exact clean build `3f85d888b1297107937d9bd5b853f7e733e179a4`. The adapter checks the host build and module fingerprints at runtime.
+**2.0.0 targets Windows x64 DSH Desktop 0.2.2-rc.5**, exact clean build `3f85d888b1297107937d9bd5b853f7e733e179a4`. The adapter checks the host build and module fingerprints at runtime.
 
 | DSH Desktop | Plugin version | Notes |
 | --- | --- | --- |
-| 0.2.2-rc.5 | 2.0.0-rc.1 | Exact Windows x64 build above |
+| 0.2.2-rc.5 | 2.0.0 | Exact Windows x64 build above |
 | 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | Use that release's verified build |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | Use that release's verified build |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | Use that release's verified build |
@@ -23,7 +23,7 @@ The runtime adapter is included in the plugin package. There is no separate inst
 
 ## Install or update
 
-1. Locate the local candidate `dsh-codexlike-projectless-2.0.0-rc.1.tgz` and its accompanying `SHA256SUMS`.
+1. Download [dsh-codexlike-projectless-2.0.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/dsh-codexlike-projectless-2.0.0.tgz) and [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/SHA256SUMS).
 2. Verify the archive's SHA-256, then import the local package through DSH's official plugin manager.
 3. Quit and reopen the entire DSH application normally. A hot enable may show a restart-required status.
 4. Under **Settings → General → No-project conversations**, choose a workspace root and save it. Check that the runtime status is ready.
@@ -31,7 +31,7 @@ The runtime adapter is included in the plugin package. There is no separate inst
 To check the download in PowerShell:
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-2.0.0-rc.1.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
 ```
 
 Match the hash with `SHA256SUMS`. For an upgrade from Desktop 0.2.2-rc.3 with plugin 1.4.0, use a backup copy of the profile to check that history and the saved root are preserved. Save unsent drafts before restarting.
@@ -84,10 +84,10 @@ General Settings lets you browse, save and inspect the effective workspace root.
 
 ## Validation and limits
 
-The candidate's accompanying report records the exact host build, platform checks, and scope of the isolated Desktop tests.
+The validation report records the exact host build, platform checks, and scope of the isolated Desktop tests. [Validation report](docs/2.0.0-验收报告.md)
 
 - Draft text, references, attachments and editor controls live in client memory and do not survive refresh, closing or restart. The selected project and saved root persist.
-- Git Graph 0.4.6, other third-party combinations and host-installer overwrite upgrades are outside this candidate's validation scope.
+- Git Graph 0.4.6, other third-party combinations and host-installer overwrite upgrades remain untested.
 - Tools, tasks and commands requiring a real Session or execution directory become available after the first message creates the Session.
 
 ## Development
