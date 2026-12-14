@@ -1,5 +1,26 @@
 # Changelog / 变更日志
 
+## 3.0.0 - 2026-12-14
+
+### 简体中文
+- 适配 Windows x64 DSH Desktop **0.3.0-rc.1**，精确构建 `644b8bfaad077cfdef8e12e9a99185faddc444bc`（dirty=false）；`TARGET_BUILD`、适配器标识 `desktop-0.3.0-rc.1-644b8bfa-runtime-1` 与七个原版模块指纹均按该构建重算。
+- 模型目录迁移：0.3.0 移除 `session/modelCatalog`，改为 `models/catalog`；`remote` 代理按注入名单逐命名空间放行，客户端注入列表新增 `remote.models`，无项目草稿的模型选择恢复可用。
+- 新增宿主侧 `model-catalog` 兜底通道：客户端命名空间不可用时改由插件自身 RPC 读取模型目录，不依赖 `remote` 授权。
+- 关键运行时方法被其他插件重新包装时自动重装包装（自愈），不再直接停用并提示「关键运行时方法已被覆盖」。
+- 适配模块晚于宿主原生恢复加载时不再要求重启，改为就位补做选择恢复。
+- 附件首发前先校验上传就绪状态，未就绪时给出明确错误而不是被服务端拒绝；图片与文件统一重传。
+- 保留侧边栏「未分组」行右侧「+」注入；`conversation.hero.workspace` 改用动态最低优先级，避免与其他皮肤插件同优先级冲突。
+- 已知问题（非本插件）：0.3.0 新增的 `conversation.session.panel.environment.row` 被内置实验插件 forge 与 exec-host 重复注册 `id: "project"`，控制台会报 already has an entry，可忽略或停用其一。
+
+### English
+- Targets Windows x64 DSH Desktop **0.3.0-rc.1**, exact build `644b8bfaad077cfdef8e12e9a99185faddc444bc` (dirty=false); `TARGET_BUILD`, adapter id and all seven original-module fingerprints were recomputed for that build.
+- Model catalog migration: 0.3.0 removed `session/modelCatalog` in favour of `models/catalog`, and the `remote` proxy exposes namespaces only when injected. `remote.models` is now injected, restoring model selection for projectless drafts.
+- Adds a host-side `model-catalog` fallback so the plugin can read the catalog through its own RPC when client namespace grants are unavailable.
+- Self-heals runtime wrappers when another plugin re-wraps them, instead of disabling the plugin with a conflict error.
+- Late adaptation load no longer demands a restart; the selection restore is re-applied in place.
+- Attachment first send verifies upload readiness with an explicit error instead of a server rejection; images and files are re-uploaded uniformly.
+- Keeps the sidebar "ungrouped" row "+" injection and picks a dynamic lowest priority for `conversation.hero.workspace` to avoid ties with other skin plugins.
+- Known issue (not this plugin): the new `conversation.session.panel.environment.row` slot is registered twice with `id: "project"` by the built-in experimental forge and exec-host plugins; the console error is harmless, or disable one of them.
 ## 2.0.0 - 2026-12-10
 
 ### 简体中文

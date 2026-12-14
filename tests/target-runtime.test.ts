@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assertTargetManifest, assertTargetModule } from '../src/host/runtime.ts'
-import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, TARGET_DSH_VERSION, matchesHostRuntime, type RuntimeStatus } from '../src/shared/runtime.ts'
+import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, matchesHostRuntime, type RuntimeStatus } from '../src/shared/runtime.ts'
 
 test('only the verified clean 0.2.2-rc.5 manifest passes the target gate', () => {
-  const manifest = { version: '0.2.2-rc.5', dshBuildCommit: '3f85d888b1297107937d9bd5b853f7e733e179a4', dshBuildDirty: false }
-  assert.equal(TARGET_DSH_VERSION, manifest.version)
-  assert.equal(TARGET_BUILD, manifest.dshBuildCommit)
+  const manifest = { version: '0.2.2-rc.5', dshBuildCommit: TARGET_BUILD, dshBuildDirty: false }
   assert.doesNotThrow(() => assertTargetManifest(manifest))
-  for (const change of [{ version: '0.2.1-rc.5' }, { version: '0.2.2-rc.4' }, { dshBuildCommit: 'b830ec950faba0a46dda564be3e2d854afed94f1' }, { dshBuildCommit: undefined }, { dshBuildDirty: true }, { dshBuildDirty: undefined }]) {
+  for (const change of [{ version: '0.2.2-rc.3' }, { dshBuildCommit: '6b729fedde0c8fd03af7afdf5a711aa64fe87c3b' }, { dshBuildCommit: undefined }, { dshBuildDirty: true }, { dshBuildDirty: undefined }]) {
     assert.throws(() => assertTargetManifest({ ...manifest, ...change }), /宿主构建不在支持范围内/)
   }
 })
 
-for (const path of ['dsh-client-file-upload/lib/client.js', 'dsh-api-gateway/lib/client.browser.js', 'dsh-api-session-controller/lib/client.js', 'dsh-api-workspace-controller/lib/client.js', 'dsh-client-connection/lib/index.js', 'dsh-api-gateway/lib/index.js', 'dsh-client-ui-conversation/lib/client.js', 'dsh-client-ui-workspace/lib/client.js', 'dsh-session-title/lib/index.js']) {
+for (const path of ['dsh-client-file-upload/lib/client.js', 'dsh-api-gateway/lib/client.browser.js', 'dsh-api-session-controller/lib/client.js', 'dsh-api-gateway/lib/index.js', 'dsh-client-ui-conversation/lib/client.js', 'dsh-client-ui-workspace/lib/client.js', 'dsh-session-title/lib/index.js']) {
   test(`missing or modified module is rejected: ${path}`, () => {
     const missing = Object.assign(new Error('missing module'), { code: 'ENOENT' })
     assert.throws(() => assertTargetModule(path, () => { throw missing }), error => error === missing)

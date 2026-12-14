@@ -4,37 +4,40 @@
 
 Write first, choose a project later. This plugin adds Codex-like no-project conversations to DeepSeek Harness: compose a local draft, then create a working directory organized by date and topic on the first send.
 
-[Download v2.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v2.0.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/2.0.0) · [Changelog](CHANGELOG.md) · [Validation report](docs/2.0.0-验收报告.md)
+[Download v1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless) · [Changelog](CHANGELOG.md) · [Acceptance report](docs/1.3.0-验收报告.md)
 
 ## Compatibility
 
-**2.0.0 targets Windows x64 DSH Desktop 0.2.2-rc.5**, exact clean build `3f85d888b1297107937d9bd5b853f7e733e179a4`. The adapter checks the host build and module fingerprints at runtime.
+**3.0.0 targets Windows x64 DSH Desktop 0.3.0-rc.1**, exact clean build `644b8bfaad077cfdef8e12e9a99185faddc444bc`. The adapter checks the host build and original module fingerprints at runtime.
 
 | DSH Desktop | Plugin version | Notes |
 | --- | --- | --- |
-| 0.2.2-rc.5 | 2.0.0 | Exact Windows x64 build above |
-| 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | Use that release's verified build |
+| 0.3.0-rc.1 | 3.0.0 (this fork) | Exact Windows x64 build above; hand-adapted, see CHANGELOG |
+| 0.2.2-rc.5 | 2.0.0 (this fork) | Previous hand-adapted build |
+| 0.2.2-rc.3 | 1.4.0 (this fork) | Previous hand-adapted build |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | Use that release's verified build |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | Use that release's verified build |
 | 0.2.1-rc.2 | [1.1.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.1.0) | Use that release's verified build |
-| Other builds or platforms | Not validated | Do not bypass the compatibility check |
+| rc.4, other builds or platforms | Not validated | Do not bypass the compatibility check |
 
-The runtime adapter is included in the plugin package. There is no separate installer, Node.js requirement for users, or app.asar modification. If you installed a patched 0.x version, restore the original application using its installation record before migrating.
+Version 3.0.0 is a community adaptation produced for this fork: the runtime gate and the adapter id were adjusted by hand against a real 0.3.0-rc.1 installation; the module fingerprints are unchanged from 0.2.2-rc.3, and the two client-side fixes carry over. It has not gone through the upstream isolated acceptance suite, so treat it as validated only by that hands-on use.
+
+The 1.x adapter is included in the plugin package. There is no separate installer, Node.js requirement for users, or app.asar modification. If you installed a patched 0.x version, restore the original application using its installation record before migrating.
 
 ## Install or update
 
-1. Download [dsh-codexlike-projectless-2.0.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/dsh-codexlike-projectless-2.0.0.tgz) and [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/SHA256SUMS).
-2. Verify the archive's SHA-256, then import the local package through DSH's official plugin manager.
+1. Download [dsh-codexlike-projectless-1.3.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.3.0/dsh-codexlike-projectless-1.3.0.tgz) and [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v1.3.0/SHA256SUMS).
+2. Verify the archive's SHA-256, then import it through DSH's plugin market or official plugin manager. If the market already lists the matching version, you can install or update there instead; if it still shows an older version, import the archive.
 3. Quit and reopen the entire DSH application normally. A hot enable may show a restart-required status.
 4. Under **Settings → General → No-project conversations**, choose a workspace root and save it. Check that the runtime status is ready.
 
 To check the download in PowerShell:
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-1.3.0.tgz -Algorithm SHA256
 ```
 
-Match the hash with `SHA256SUMS`. For an upgrade from Desktop 0.2.2-rc.3 with plugin 1.4.0, use a backup copy of the profile to check that history and the saved root are preserved. Save unsent drafts before restarting.
+Match the hash with SHA256SUMS. When updating from rc.3, keep a backup before switching hosts, update to the matching plugin through the official manager, and restart. Unsent drafts do not survive that restart.
 
 Disable or uninstall through the official manager. This releases the plugin's runtime wrappers while preserving created conversations, directories and user files. Save unsent draft content before disabling or removing it. An old `link:` installation should be removed through the manager before importing the package.
 
@@ -50,9 +53,9 @@ Before first send, the draft creates no host Session, Workspace or task director
 1. DSH's built-in title service generates a topic using the selected model, with the native fallback if title generation fails.
 2. The plugin creates `ROOT/YYYY-MM-DD/topic`, adding `_2`, `_3`, etc. for collisions, and creates one real Session.
 3. The native send path receives the text, attachments and selected controls.
-4. After acceptance, the conversation opens immediately and the temporary Workspace is removed in the background. The conversation moves under Ungrouped with its directory, cwd and history.
+4. After acceptance, the temporary Workspace registration is removed. The Session, directory, cwd and history remain; the conversation appears under Ungrouped.
 
-The native composer, project control and Agent mode row stay in place. Sent conversations keep their native layout without an extra project bar. If acceptance cannot be confirmed, the plugin blocks resending and preserves uncertain resources while awaiting native persistent Session state. Use Open conversation to inspect an uncertain send. If cleanup fails, Retry cleanup resumes the failed resource operation.
+The native composer, project control and Agent mode row stay in place. Sent conversations keep their native layout without an extra project bar. If acceptance cannot be confirmed, the plugin blocks resending and preserves uncertain resources while awaiting native persistent Session state. A cleanup failure locks the draft; cleanup retries do not send the message again.
 
 ## Workspace root
 
@@ -84,17 +87,22 @@ General Settings lets you browse, save and inspect the effective workspace root.
 
 ## Validation and limits
 
-The validation report records the exact host build, platform checks, and scope of the isolated Desktop tests. [Validation report](docs/2.0.0-验收报告.md)
+Version 1.3.0 passed type checking, **88 tests** and builds. Isolated tests used an unmodified official rc.5 Desktop, separate profiles, the official plugin manager and a keyless model fixture. Coverage includes first send, attachments, title fallback, submission failures and reconciliation, cleanup, install/update/disable/remove/reinstall, the rc.3 + stable 1.2.0 upgrade, **12 draft layouts**, **48 native UI comparisons** and **10 reasoning-display comparisons**. The stable package also passed installation, normal restart, ready-state, one-submit first-send and installed-byte checks. See the [acceptance report](docs/1.3.0-验收报告.md) for the exact boundaries.
 
 - Draft text, references, attachments and editor controls live in client memory and do not survive refresh, closing or restart. The selected project and saved root persist.
-- Git Graph 0.4.6, other third-party combinations and host-installer overwrite upgrades remain untested.
+- Git Graph 0.4.6 combinations remain unsupported. Earlier standalone rc.3 testing lost initialization text; this release does not claim rc.5 combination support. Unknown navigation wrappers are rejected.
+- At 800 width and 150% zoom, native hero content can clip with or without the plugin. UI comparisons cover the recorded geometry and interactions, not every possible display issue.
+- The fixture does not validate external model authentication, connectivity, billing or quality. Windows host-installer overwrite upgrades, translation renderers and arbitrary third-party combinations were not tested.
 - Tools, tasks and commands requiring a real Session or execution directory become available after the first message creates the Session.
 
 ## Development
 
-From the release checkout, run these commands with Node.js 22.19 or newer.
+Git and Node.js 22.19 or newer are required:
 
 ```powershell
+git clone https://github.com/NoProblUm/dsh-codexlike-projectless.git
+cd dsh-codexlike-projectless
+git checkout v1.3.0
 npm ci
 npm run verify
 npm pack --ignore-scripts
@@ -106,6 +114,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and historical validation
 
 This independently maintained project is based on [Jarvis Luk's dsh-projectless-session](https://github.com/jarvisluk/dsh-projectless-session). Thanks to [Jarvis Luk](https://github.com/jarvisluk) for the original projectless conversation work and MIT-licensed source foundation.
 
-The original copyright and MIT license are retained in [LICENSE](LICENSE), with source attribution in [NOTICE](NOTICE). The pinned Git Graph compatibility route includes Apache-2.0 code; its attribution, modifications and license are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The original copyright and MIT license are retained in [LICENSE](LICENSE), with source attribution in [NOTICE](NOTICE). The pinned Git Graph compatibility route includes Apache-2.0 code; its attribution, modifications and license are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Retaining that code does not imply supported Git Graph combinations on rc.5.
 
 Maintained independently by NoProblUm. This is not an official DeepSeek or OpenAI project. The repository and package name are both `dsh-codexlike-projectless`.

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import type { RefObject } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -28,6 +29,7 @@ import {
 import {
   PROJECTLESS_ENTRY_ID,
   createProjectlessRegistry,
+  isProjectlessPath,
   requestProjectlessSettings,
   resolvePickerSelection,
 } from './session.ts'
@@ -100,6 +102,10 @@ function ProjectlessWorkspacePicker({
   const [busy, setBusy] = useState(false)
   const [flowOpen, setFlowOpen] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
+  const getAnchorRect = useCallback(
+    () => (anchorRef as RefObject<HTMLElement | null> | undefined)?.current?.getBoundingClientRect() ?? null,
+    [anchorRef],
+  )
 
   const selection = resolvePickerSelection(
     workspaceState.items,
@@ -192,7 +198,7 @@ function ProjectlessWorkspacePicker({
         onClose={onClose}
         side="bottom"
         portal
-        anchorRef={anchorRef}
+        getAnchorRect={getAnchorRect}
       />
       {renderSlot(DIRECTORY_FLOW, directoryFlowOwner)}
       <Modal
@@ -225,18 +231,6 @@ function installStyles(): () => void {
     .dsh-projectless-entry:hover, .dsh-projectless-entry:focus-visible { opacity: 1; pointer-events: auto; }
     [data-projectless-chip]:is(:hover, :focus-visible) > svg,
     :has(> .dsh-projectless-entry:is(:hover, :focus-visible)) > [data-projectless-chip] > svg { visibility: hidden; }
-    /* Keep Tab access at rest. The native row's hover rule takes precedence over display: contents. */
-    :where([data-row-key="workspace:"]) > span:has(> .dsh-projectless-sidebar-new) { display: contents; }
-    [data-row-key="workspace:"] > span:has(> .dsh-projectless-sidebar-new:focus-visible) { display: inline-flex; }
-    .dsh-projectless-sidebar-new { position: absolute; flex: none; display: inline-flex;
-      align-items: center; justify-content: center; opacity: 0; pointer-events: none;
-      width: 24px; height: 24px; margin: -4px; padding: 0; border: 0; border-radius: var(--dsw-radius-xs);
-      background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
-    .dsh-projectless-sidebar-new:focus-visible { position: static; opacity: 1; pointer-events: auto; outline-offset: -2px; }
-    @media (hover: hover) {
-      [data-row-key="workspace:"]:hover .dsh-projectless-sidebar-new { position: static; opacity: 1; pointer-events: auto; }
-      .dsh-projectless-sidebar-new:hover { color: var(--dsw-alias-label-primary); }
-    }
     .dsh-projectless-settings { display: grid; gap: 8px; padding: 12px 0; }
     .dsh-projectless-settings-controls { display: flex; gap: 8px; }
     .dsh-projectless-settings input { flex: 1; min-width: 0; padding: 8px; color: inherit;
@@ -332,7 +326,7 @@ export function apply(ctx: Context): void {
     inject: () => ({ rpc, browse: () => ctx.uiWorkspace.pickDirectory(), adapter }),
   }, RuntimeSettings), `${PACKAGE_ID}: settings and runtime status`)
   // Do not return an RPC promise to the initial loader: transport starts after it.
-  ctx.inject(['remote.session', 'remote.agentPresets', 'remote.permissionPresets', 'remote.commands'], scope => {
+  ctx.inject(['remote.models', 'remote.session', 'remote.agentPresets', 'remote.permissionPresets', 'remote.commands'], scope => {
     let active = true
     scope.effect(() => () => { active = false })
     void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('runtime-status'), {}).then(result => {
@@ -346,7 +340,7 @@ export function apply(ctx: Context): void {
 function RuntimeSettings(props: Parameters<typeof ProjectlessSettings>[0] & { adapter: ReturnType<typeof activateClientRuntime> }) {
   const [status, setStatus] = useState(props.adapter.getStatus)
   useEffect(() => props.adapter.subscribeStatus(() => setStatus(props.adapter.getStatus())), [props.adapter])
-  return <><p role="status">{status.reason}</p><ProjectlessSettings {...props} enabled={status.state === 'ready'} /></>
+  return <><p role="status">{status.reason}</p><ProjectlessSettings {...props} /></>
 }
 
 function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClientRuntime>): void {
@@ -358,20 +352,19 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
   let loggingFailed = false
   const diagnostics: DiagnosticSink = (event, fields = {}) => {
     if (!diagnosticsEnabled || loggingFailed) return
-    const { path: _path, ...metadata } = fields
-    console.debug(`[${PACKAGE_ID}] ${event}`, metadata)
+    console.debug(`[${PACKAGE_ID}] ${event}`, fields)
     try {
-      void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('log-event'), { event, fields: metadata }).then(result => {
+      void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('log-event'), { event, fields }).then(result => {
         if (!result.ok) throw new Error('diagnostic RPC failed')
       }).catch(() => { loggingFailed = true })
     } catch { loggingFailed = true }
   }
   const onError = (error: unknown): void => {
-    console.error(PACKAGE_ID, diagnosticErrorCode(error))
+    console.error(error)
     diagnostics('client.failed', { code: diagnosticErrorCode(error) })
   }
   const isProjectlessWorkspace = (workspace: WorkspaceView): boolean => (
-    pendingWorkspaceIds.has(workspace.workspaceId) || registry.has(workspace.workspaceId)
+    pendingWorkspaceIds.has(workspace.workspaceId) || registry.has(workspace.workspaceId) || isProjectlessPath(workspace.path)
   )
   const directoryFlow: HostObservable<boolean> = {
     getSnapshot: () => ctx.slots.entries(DIRECTORY_FLOW).length > 0,
@@ -387,7 +380,7 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
     // to archive its Sessions merely from an empty-looking workspace.
     return () => { disposed = true }
   }, `${PACKAGE_ID}: diagnostics settings`)
-  const drafts = installProjectlessDrafts(ctx, host, pendingWorkspaceIds, diagnostics, onError, adapter, registry)
+  const drafts = installProjectlessDrafts(ctx, host, pendingWorkspaceIds, diagnostics, onError, adapter)
   ctx.on('projectless/is-session', drafts.isProjectlessSession)
   ctx.on('projectless/label', () => ctx.locale.bind(PROJECTLESS_LOCALE_NS)('picker.projectless'))
   ctx.on('projectless/open-draft', () => drafts.start().then(() => {}))
@@ -400,17 +393,34 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
     createProjectlessSession: drafts.start,
   })
 
-  ctx.slots.inject('conversation.hero.workspace', () => ctx.slots.register(
-    {
-      name: 'conversation.hero.workspace',
-      priority: -1,
-      children: {
-        [DIRECTORY_FLOW]: { kind: 'single', scope: 'root' },
+  ctx.slots.inject('conversation.hero.workspace', () => {
+    // 宿主插槽是 single + 按 priority 遮蔽（最低者渲染）。其他皮肤插件（如
+    // dsh-claude-style）也在此槽注册 priority -1，同值会直接抛
+    // "already has a registration at priority -1"。因此取「现有最低 - 1」。
+    const siblings = ctx.slots.entries('conversation.hero.workspace') ?? []
+    let lowest = 0
+    for (const sibling of siblings) {
+      const siblingPriority = sibling.options?.priority
+      if (typeof siblingPriority === 'number' && siblingPriority < lowest) lowest = siblingPriority
+    }
+    const priority = lowest - 1
+    if (siblings.length > 0) {
+      console.warn(
+        `[projectless] conversation.hero.workspace 已有 ${siblings.length} 个注册，使用 priority ${priority} 遮蔽`,
+      )
+    }
+    return ctx.slots.register(
+      {
+        name: 'conversation.hero.workspace',
+        priority,
+        children: {
+          [DIRECTORY_FLOW]: { kind: 'single', scope: 'root' },
+        },
+        inject: actions,
+        locale: PROJECTLESS_LOCALE_NS,
       },
-      inject: actions,
-      locale: PROJECTLESS_LOCALE_NS,
-    },
-    ProjectlessWorkspacePicker,
-  ))
+      ProjectlessWorkspacePicker,
+    )
+  })
   ctx.slots.inject(DIRECTORY_FLOW, () => mirrorDirectoryFlow(ctx.slots))
 }

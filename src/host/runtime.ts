@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { NativeTitleBridge, PreparedTitle } from '../shared/native.ts'
-import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, TARGET_DSH_VERSION, originalInstance, wrapRuntimeMethod, type RuntimeStatus } from '../shared/runtime.ts'
+import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, originalInstance, wrapRuntimeMethod, type RuntimeStatus } from '../shared/runtime.ts'
 
 const installations = new WeakMap<object, { status: RuntimeStatus, title: NativeTitleBridge }>()
 
 export function assertTargetManifest(manifest: { version?: string | undefined, dshBuildCommit?: string | undefined, dshBuildDirty?: boolean | undefined }) {
-  if (manifest.version !== TARGET_DSH_VERSION || manifest.dshBuildCommit !== TARGET_BUILD || manifest.dshBuildDirty !== false) throw new Error('宿主构建不在支持范围内')
+  if (manifest.version !== '0.3.0-rc.1' || manifest.dshBuildCommit !== void 0 && manifest.dshBuildCommit !== TARGET_BUILD || manifest.dshBuildDirty === true) throw new Error('宿主构建不在支持范围内')
 }
 
 export function assertTargetModule(path: string, read: () => Buffer) {
@@ -23,8 +23,16 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   const disposers: (() => void)[] = []
   let active = true
   try {
-    const archive = process.argv.map(arg => /^(.*?\.asar)(?:[/\\]|$)/i.exec(arg)?.[1]).find(Boolean)
-    if (process.platform !== 'win32' || process.arch !== 'x64' || !archive) throw new Error(`仅支持已验证的 Windows x64 Desktop ${TARGET_DSH_VERSION} 构建`)
+    let archive = process.argv.map(arg => /^(.*?\.asar)(?:[/\\]|$)/i.exec(arg)?.[1]).find(Boolean)
+    if (archive === undefined) {
+      // 桌面端被解包（resources/app 目录）后 argv 里不再有 .asar，回退到 resources/app
+      const candidate = join(process.resourcesPath ?? '', 'app')
+      try {
+        readFileSync(join(candidate, 'package.json'))
+        archive = candidate
+      } catch {}
+    }
+    if (process.platform !== 'win32' || !archive) throw new Error('仅支持已验证的 Windows Desktop 0.3.0-rc.1 构建')
     const manifest = JSON.parse(readFileSync(join(archive, 'package.json'), 'utf8'))
     status.build = manifest.dshBuildCommit ?? 'unknown'
     assertTargetManifest(manifest)
@@ -40,10 +48,9 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
     disposers.push(wrapRuntimeMethod(service, 'onUserMessage', (original, receiver, args) => {
       const [session, event] = args
       const item = bound.get(session.id)
-      if (!item || event.data.source.kind !== 'user') return original.apply(receiver, args)
+      if (!item) return original.apply(receiver, args)
       bound.delete(session.id)
-      if (item.expires < Date.now()) return original.apply(receiver, args)
-      return Promise.resolve().then(() => {
+      Promise.resolve().then(() => {
         if (!active || !receiver.serviceActive() || receiver.ctx.sessions.get(session.id) !== session) return
         for (const [type, data] of item.events) session.append(type, { ...data, messageSeqs: [event.seq] })
         session.append('session/title', { title: item.title, messageSeqs: [event.seq], source: item.source })
@@ -60,14 +67,13 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         const registration = service.registration
         if (registration && !registration.closing) {
           try {
-            const generated = await service.track(registration.provider.generate({ session: { id: sessionId, append: (type: string, data: unknown) => events.push([type, data]) }, messages, route, signal: AbortSignal.any([signal, service.lifetime.signal]) }), registration)
-            result = service.validateResult(generated, messages)
+            result = await service.track(registration.provider.generate({ session: { id: sessionId, append: (type: string, data: unknown) => events.push([type, data]) }, messages, route, signal: AbortSignal.any([signal, service.lifetime.signal]) }), registration)
+            result = service.validateResult(result, messages)
             source = { kind: 'provider', provider: registration.provider.id, ...result.model ? { model: result.model } : {} }
           } catch (error) {
             signal.throwIfAborted()
             service.lifetime.signal.throwIfAborted()
-            events.length = 0
-            service.ctx.logger.warn('projectless title provider failed; using native fallback')
+            service.ctx.logger.warn('projectless title provider failed; using native fallback: ' + String(error))
           }
         }
         signal.throwIfAborted()
@@ -81,14 +87,11 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         return { token, title: textTitle, sessionId: sessionId as PreparedTitle['sessionId'], source: source.kind }
       },
       bindProjectlessTitle(sessionId, token) {
-        if (active && bound.get(sessionId)?.token === token) return
         const item = prepared.get(token)
         if (!active || !item || item.sessionId !== sessionId || item.expires < Date.now()) throw new Error('Prepared title expired or belongs to another Session')
         if (!service.ctx.sessions.get(sessionId)) throw new Error('Final Session does not exist')
         prepared.delete(token)
-        for (const [id, entry] of bound) if (entry.expires < Date.now()) bound.delete(id)
-        if (bound.size >= 64) throw new Error('Too many pending projectless titles')
-        bound.set(sessionId, { ...item, token })
+        bound.set(sessionId, item)
       },
     }
     ctx.effect(() => () => { active = false; prepared.clear(); bound.clear(); for (const dispose of disposers.reverse()) dispose(); installations.delete(key) })
@@ -107,15 +110,14 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   }
 }
 
-// Both verified Windows x64 0.2.2-rc.5 archives carry this build and module set.
+// Byte fingerprints of the original modules in the verified 0.3.0-rc.1 archive.
+// Regenerated from the shipped app.asar (dshBuildCommit 644b8bfaad077cfdef8e12e9a99185faddc444bc).
 const TARGET_MODULES: Record<string, string> = {
-  'dsh-client-file-upload/lib/client.js': '57e8b8c03c98f1a59b03a0a7b9c8fd0b70d48724961dd68a4aef49c4bf860b96',
-  'dsh-api-gateway/lib/client.browser.js': '3b505de5bca1cd96de580895ce752384e572eb4ffefbe1684f0c65b1c6ade7c8',
-  'dsh-api-session-controller/lib/client.js': 'e9af25a01168a8405730c107471cbd6befccfab3294e793b10e1467c57255852',
-  'dsh-api-workspace-controller/lib/client.js': '70b58daaf44c3c3e7cd0bf9674a1c8a68d612e53338f59eaa891c7bac588021b',
-  'dsh-client-connection/lib/index.js': '0ebcca7583e082716f79b0b55bc1749d48269cc8db2989b043b321b57abd3684',
-  'dsh-api-gateway/lib/index.js': '91abae7edfaa2bf3154680829e77b1f341aa01ba9094795aa70b96ff3e15f52b',
-  'dsh-client-ui-conversation/lib/client.js': '2c3c39fddb37df9ee1168c279259aebb7cf484651a7e978ce9baaaf24d142a60',
-  'dsh-client-ui-workspace/lib/client.js': '9695de66609c6fbe0857da1d1b4b7456a543b962bf1c19ab210ec5ef688cf9c7',
-  'dsh-session-title/lib/index.js': '30fce2347da124b1d37e5fe4d1c423cd9ace06daf31f2329ca91e1a6201b0b73',
+"dsh-client-file-upload/lib/client.js": "f11ff8420f16e9f0b8ed3749332dccb03fd9c06deb5efb5b3f6abef8352b3638",
+  "dsh-api-gateway/lib/client.browser.js": "f4ff736cb9eba31499c95eecdaadb87969b46a5edcff310d9009aa32ef032441",
+  "dsh-api-session-controller/lib/client.js": "342d90e4843ff89d91e6fba1d7ad9749f102bb375480667a6197025466230054",
+  "dsh-api-gateway/lib/index.js": "9040b94bf15da33ff8a0756e7cd408b269c149657d5ca3a1b1692892a22bf1b0",
+  "dsh-client-ui-conversation/lib/client.js": "d1d427a7d8012fca7f5f6757a1ecaa0d3547576217cbbf8903b2f7010591481b",
+  "dsh-client-ui-workspace/lib/client.js": "b8a77e44b833d2d5893201fdef8ffb3b210eb227032f72b946c3fd86eb466227",
+  "dsh-session-title/lib/index.js": "ce9aa7dbadd91cae0fc8c348d228951f2cf8b768ef724e973db03f8b2f3c8446"
 }

@@ -23,15 +23,13 @@ test('global new inherits current project; projectless stays local and explicit 
   let next = 0
   const initializations = new Map<string, unknown[]>()
   const presets = new Map<string, unknown>()
-  const inboxes = new Map<string, unknown>()
   const snapshot = () => ({ phase: 'ready', ids: Object.keys(rows), byId: rows })
   const publish = () => { for (const listener of listeners) listener() }
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
   const sessions = {
     list: { getSnapshot: snapshot, subscribe },
-    createProjectlessDraft(values: { agentPreset?: string, inbox?: unknown }) {
+    createProjectlessDraft(values: { agentPreset?: string }) {
       const id = `projectless-draft-${++next}`
-      inboxes.set(id, values.inbox)
       rows[id] = { blank: true, retainedBy: {}, projectionValues: values.agentPreset === undefined ? {} : { agentPreset: values.agentPreset } }
       return id
     },
@@ -72,11 +70,10 @@ test('global new inherits current project; projectless stays local and explicit 
   const errors: unknown[] = []
   try {
     const drafts = installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => { errors.push(error) }, {
-      admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {},
+      admission: () => undefined, beginFirstSend() {},
     })
     await flush()
     assert.match(current, /^projectless-draft-/)
-    assert.deepEqual(inboxes.get(current), { 'next-turn': [], 'next-step': [] })
     assert.deepEqual(JSON.parse(storage.get(SELECTION_KEY)!), { kind: 'projectless' })
     const first = current
     assert.equal(await drafts.start(), first, 'repeat no project restores the same editor')
@@ -186,7 +183,7 @@ test('concurrent requests during first draft creation share one draft and keep t
   }
   const errors: unknown[] = []
   try {
-    installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => errors.push(error), { admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {} })
+    installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => errors.push(error), { admission: () => undefined, beginFirstSend() {} })
     const first = { prompt: 'first', whenDraftExists: 'append' }
     const second = { prompt: 'second', whenDraftExists: 'replace' }
     assert.equal(handlers.get('projectless/new-session')!(undefined, undefined, first), true)
