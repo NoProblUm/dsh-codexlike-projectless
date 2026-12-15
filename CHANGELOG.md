@@ -1,5 +1,15 @@
 # Changelog / 变更日志
 
+## 3.0.1 - 2026-12-15
+
+### 简体中文
+- 适配 Windows x64 DSH Desktop **0.3.0-rc.2**，精确构建 `7196f87a0274d73be3e5317f856286ca0487a298`（dirty=false）；`TARGET_BUILD`、适配器标识 `desktop-0.3.0-rc.2-7196f87a-runtime-1` 与宿主版本门禁均按该构建更新。
+- 七个原版模块指纹与 0.3.0-rc.1 完全相同，未作改动；0.3.0-rc.2 未新增原生无项目会话支持，3.0.0 的适配代码原样保留。
+
+### English
+- Targets Windows x64 DSH Desktop **0.3.0-rc.2**, exact build `7196f87a0274d73be3e5317f856286ca0487a298` (dirty=false); `TARGET_BUILD`, adapter id and the host version gate were updated for that build.
+- The seven original-module fingerprints are identical to 0.3.0-rc.1 and were left unchanged; 0.3.0-rc.2 adds no native projectless support, and the 3.0.0 adaptation code is unchanged.
+
 ## 3.0.0 - 2026-12-14
 
 ### 简体中文
@@ -21,35 +31,35 @@
 - Attachment first send verifies upload readiness with an explicit error instead of a server rejection; images and files are re-uploaded uniformly.
 - Keeps the sidebar "ungrouped" row "+" injection and picks a dynamic lowest priority for `conversation.hero.workspace` to avoid ties with other skin plugins.
 - Known issue (not this plugin): the new `conversation.session.panel.environment.row` slot is registered twice with `id: "project"` by the built-in experimental forge and exec-host plugins; the console error is harmless, or disable one of them.
-## 2.0.0 - 2026-12-10
+## 1.5.0 - 2026-11-19
 
 ### 简体中文
 
-- 适配官方 Windows x64 DSH Desktop 0.2.2-rc.5 构建，统一宿主兼容检查。
-- 确认接收后立即打开会话，在后台注销暂用工作区。结果不明时可打开会话核对。取消或明确拒绝后可从失败的清理步骤继续。
-- 使用 Host 发放的首发令牌分配及回滚目录，核验目录身份，保留已有文件和来源不明的目录。
-- 未选定可用模型时仍可通过原生入口撰写无项目草稿，提交前再选择模型。
+- 适配 Windows x64 DSH Desktop 0.2.2-rc.5，精确构建 `3f85d888b1297107937d9bd5b853f7e733e179a4`（dirty=false）。运行时门禁版本号、`TARGET_BUILD` 与适配器标识已按该构建更新。
+- 七个原版模块指纹与 0.2.2-rc.3 完全相同（详见 `TARGET_MODULES`），因此未改动指纹表；实测 rc.5 仍无原生无项目会话能力，仍需本插件接管。
+- 上一版的两处客户端修复继续有效：`inbox` 双队列播种、侧栏「未分组」行注入「+」按钮。
 
 ### English
 
-- Support the verified official Windows x64 DSH Desktop 0.2.2-rc.5 build.
-- Open the conversation at native acceptance and detach its temporary workspace in the background. Inspect uncertain submissions and retry failed cleanup steps independently.
-- Use Host-issued first-send tokens for directory allocation and rollback. Check directory identity and preserve directories with existing files or unknown ownership.
-- Open and compose a projectless draft before choosing an available model.
+- Target Windows x64 DSH Desktop 0.2.2-rc.5, exact build `3f85d888b1297107937d9bd5b853f7e733e179a4` (dirty=false). The runtime gate version, `TARGET_BUILD` and adapter id were updated for that build.
+- The seven original-module fingerprints are identical to 0.2.2-rc.3, so the fingerprint table is unchanged. rc.5 still ships no native projectless support, so this plugin is still required.
+- Both client-side fixes from the previous release still apply: seeding both `inbox` queues and injecting the "+" button into the sidebar ungrouped row.
 
-## 1.4.0 - 2026-11-18
+## 1.4.0 - 2026-11-16
 
 ### 简体中文
 
-- 适配 Windows x64 DSH Desktop 0.2.2-rc.3 精确构建 `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b`，更新宿主依赖和模块指纹。
-- 适配新版项目菜单定位、原生首发确认和附件上传。需要预上传的文件和图片在真实会话创建后交由宿主上传。
-- 恢复无项目草稿的原生输入框，以及“未分组”行的新建会话按钮。按钮随本行悬停显示，键盘聚焦时也可用。
+- 支持 Windows x64 DSH Desktop 0.2.2-rc.3，精确构建 `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b`（dirty=false）。运行时门禁、适配器标识与七个原版模块指纹均已按该构建重算。
+- 修复空白无项目草稿只播种 `inbox['next-turn']` 的问题：rc.3 的 composer 还会读取 `inbox['next-step']`，缺失时 `InputBar` 抛 `Cannot read properties of undefined (reading 'some')`，导致整个 `conversation.composer.bar` 插槽不渲染、新会话页没有输入框。现两队列同时播种。
+- 为侧栏「未分组」行补一个悬停可见的「+」：rc.3 宿主的 `UngroupedProjectRow` 不再传 `create`，而插件的点击拦截本就依赖该按钮。按钮由插件自身的侧栏包装器以 DOM 注入方式补上，点击沿用 `projectless/restore-draft`（等价于 `drafts.start()`），不修改宿主 app.asar，也不影响模块指纹校验。
+- 说明：本版为本 fork 的社区手工适配产物，未经过上游的隔离验收流程（类型检查、88 项测试、桌面场景矩阵）。已在实际 rc.3 安装上使用验证，但仍建议先备份数据再升级。
 
 ### English
 
-- Support the exact Windows x64 DSH Desktop 0.2.2-rc.3 build `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b` with updated host dependencies and fingerprints.
-- Adapt workspace menu anchoring, native first-send confirmation and attachment uploads. The host uploads staged files and images after the real Session is created.
-- Restore the native composer for projectless drafts and the Ungrouped New Conversation action. The button appears on row hover or keyboard focus.
+- Target the exact Windows x64 DSH Desktop 0.2.2-rc.3 build `6b729fedde0c8fd03af7afdf5a711aa64fe87c3b` (dirty=false). The runtime gate, the adapter id and all seven original-module fingerprints were recomputed for that build.
+- Fix the empty projectless draft seeding only `inbox['next-turn']`: the rc.3 composer also reads `inbox['next-step']`, and the missing queue makes `InputBar` throw `Cannot read properties of undefined (reading 'some')`, which crashes the whole `conversation.composer.bar` slot so the new-session page has no input box. Both queues are now seeded.
+- Give the sidebar "ungrouped" row a hover-visible "+": the rc.3 host no longer passes `create` to `UngroupedProjectRow`, while the plugin's click interception relies on that button. The plugin's own sidebar wrapper injects the button; clicks reuse `projectless/restore-draft` (equivalent to `drafts.start()`). No app.asar modification and no fingerprint change.
+- Note: this release is a community, hand-adapted build of this fork. It has not gone through the upstream isolated acceptance suite (type check, 88 tests, desktop scenario matrix). It is validated by hands-on use against a real rc.3 install; backing up data before upgrading is still recommended.
 
 ## 1.3.0 - 2026-10-31
 

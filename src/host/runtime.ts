@@ -8,7 +8,7 @@ import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, originalInstance, wr
 const installations = new WeakMap<object, { status: RuntimeStatus, title: NativeTitleBridge }>()
 
 export function assertTargetManifest(manifest: { version?: string | undefined, dshBuildCommit?: string | undefined, dshBuildDirty?: boolean | undefined }) {
-  if (manifest.version !== '0.3.0-rc.1' || manifest.dshBuildCommit !== void 0 && manifest.dshBuildCommit !== TARGET_BUILD || manifest.dshBuildDirty === true) throw new Error('宿主构建不在支持范围内')
+  if (manifest.version !== '0.3.0-rc.2' || manifest.dshBuildCommit !== void 0 && manifest.dshBuildCommit !== TARGET_BUILD || manifest.dshBuildDirty === true) throw new Error('宿主构建不在支持范围内')
 }
 
 export function assertTargetModule(path: string, read: () => Buffer) {
@@ -32,7 +32,7 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         archive = candidate
       } catch {}
     }
-    if (process.platform !== 'win32' || !archive) throw new Error('仅支持已验证的 Windows Desktop 0.3.0-rc.1 构建')
+    if (process.platform !== 'win32' || !archive) throw new Error('仅支持已验证的 Windows Desktop 0.3.0-rc.2 构建')
     const manifest = JSON.parse(readFileSync(join(archive, 'package.json'), 'utf8'))
     status.build = manifest.dshBuildCommit ?? 'unknown'
     assertTargetManifest(manifest)
@@ -110,8 +110,8 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   }
 }
 
-// Byte fingerprints of the original modules in the verified 0.3.0-rc.1 archive.
-// Regenerated from the shipped app.asar (dshBuildCommit 644b8bfaad077cfdef8e12e9a99185faddc444bc).
+// Byte fingerprints of the original modules in the verified 0.3.0-rc.2 archive.
+// Regenerated from the shipped app.asar (dshBuildCommit 7196f87a0274d73be3e5317f856286ca0487a298).
 const TARGET_MODULES: Record<string, string> = {
 "dsh-client-file-upload/lib/client.js": "f11ff8420f16e9f0b8ed3749332dccb03fd9c06deb5efb5b3f6abef8352b3638",
   "dsh-api-gateway/lib/client.browser.js": "f4ff736cb9eba31499c95eecdaadb87969b46a5edcff310d9009aa32ef032441",

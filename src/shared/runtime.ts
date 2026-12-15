@@ -1,6 +1,6 @@
-export const ADAPTER_ID = 'desktop-0.3.0-rc.1-644b8bfa-runtime-1'
-export const RUNTIME_PACKAGE_VERSION = '3.0.0'
-export const TARGET_BUILD = '644b8bfaad077cfdef8e12e9a99185faddc444bc'
+export const ADAPTER_ID = 'desktop-0.3.0-rc.2-7196f87a-runtime-1'
+export const RUNTIME_PACKAGE_VERSION = '3.0.1'
+export const TARGET_BUILD = '7196f87a0274d73be3e5317f856286ca0487a298'
 export type RuntimeState = 'checking' | 'restart-required' | 'ready' | 'unsupported' | 'conflict' | 'failed'
 export interface RuntimeStatus {
   state: RuntimeState

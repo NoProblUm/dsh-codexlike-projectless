@@ -8,11 +8,12 @@ Write first, choose a project later. This plugin adds Codex-like no-project conv
 
 ## Compatibility
 
-**3.0.0 targets Windows x64 DSH Desktop 0.3.0-rc.1**, exact clean build `644b8bfaad077cfdef8e12e9a99185faddc444bc`. The adapter checks the host build and original module fingerprints at runtime.
+**3.0.1 targets Windows x64 DSH Desktop 0.3.0-rc.2**, exact clean build `7196f87a0274d73be3e5317f856286ca0487a298`. The adapter checks the host build and original module fingerprints at runtime.
 
 | DSH Desktop | Plugin version | Notes |
 | --- | --- | --- |
-| 0.3.0-rc.1 | 3.0.0 (this fork) | Exact Windows x64 build above; hand-adapted, see CHANGELOG |
+| 0.3.0-rc.2 | 3.0.1 (this fork) | Exact Windows x64 build above; hand-adapted, see CHANGELOG |
+| 0.3.0-rc.1 | 3.0.0 (this fork) | Previous hand-adapted build |
 | 0.2.2-rc.5 | 2.0.0 (this fork) | Previous hand-adapted build |
 | 0.2.2-rc.3 | 1.4.0 (this fork) | Previous hand-adapted build |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | Use that release's verified build |
@@ -20,7 +21,7 @@ Write first, choose a project later. This plugin adds Codex-like no-project conv
 | 0.2.1-rc.2 | [1.1.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.1.0) | Use that release's verified build |
 | rc.4, other builds or platforms | Not validated | Do not bypass the compatibility check |
 
-Version 3.0.0 is a community adaptation produced for this fork: the runtime gate and the adapter id were adjusted by hand against a real 0.3.0-rc.1 installation; the module fingerprints are unchanged from 0.2.2-rc.3, and the two client-side fixes carry over. It has not gone through the upstream isolated acceptance suite, so treat it as validated only by that hands-on use.
+Version 3.0.1 is a community adaptation produced for this fork: a runtime-gate and adapter-id refresh for a real 0.3.0-rc.2 installation on top of 3.0.0; the module fingerprints are identical to 0.3.0-rc.1 and no other code changed. It has not gone through the upstream isolated acceptance suite, so treat it as validated only by that hands-on use.
 
 The 1.x adapter is included in the plugin package. There is no separate installer, Node.js requirement for users, or app.asar modification. If you installed a patched 0.x version, restore the original application using its installation record before migrating.
 
