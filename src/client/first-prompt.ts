@@ -1,7 +1,6 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { diagnosticErrorCode, noDiagnostics, type DiagnosticSink } from '../shared/diagnostics.ts'
-import type { ProjectlessRegistry, ProjectlessSessionHost, ProjectlessSessionReceipt, SessionNavigator } from './session.ts'
+import type { ProjectlessSessionHost, ProjectlessSessionReceipt, SessionNavigator } from './session.ts'
 
 export type PromptAcceptance = 'accepted' | 'rejected' | 'unknown'
 
@@ -14,11 +13,12 @@ export class RollbackIncompleteError extends Error {
 }
 
 /** Adapter to native draft input, title preparation and admission. */
-export interface FirstPromptServices<Input, PreparedTitle extends { title: string }> {
+export interface FirstPromptServices<Input, PreparedTitle extends { title: string, sessionId: SessionId }> {
   signal?: AbortSignal
   prepareTitle(input: Input): Promise<PreparedTitle>
-  createSession?(workspaceId: WorkspaceId, title: PreparedTitle): Promise<SessionId>
+  createSession(path: string, title: PreparedTitle): Promise<SessionId>
   provisionDirectory(title: PreparedTitle): Promise<string>
+  verifyOwnership(title: PreparedTitle): Promise<void>
   bindPreparedTitle(sessionId: SessionId, title: PreparedTitle): Promise<void>
   send(sessionId: SessionId, input: Input): Promise<PromptAcceptance>
   removeDirectory(title: PreparedTitle): Promise<void>
@@ -43,21 +43,11 @@ function recoverableCleanup(steps: Cleanup[]): Cleanup {
   })().finally(() => { running = undefined })
 }
 
-function workspaceRegistrationRejected(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('rpcError' in error)) return false
-  const failure = error.rpcError
-  return typeof failure === 'object' && failure !== null && 'code' in failure
-    && typeof failure.code === 'string' && failure.code.startsWith('workspace/')
-    && !failure.code.endsWith('/internal')
-}
-
-export async function createAndSendProjectlessSession<Input, PreparedTitle extends { title: string }>(
+export async function createAndSendProjectlessSession<Input, PreparedTitle extends { title: string, sessionId: SessionId }>(
   host: ProjectlessSessionHost,
   sessions: SessionNavigator,
   input: Input,
   services: FirstPromptServices<Input, PreparedTitle>,
-  registry: Pick<ProjectlessRegistry, 'remember'>,
-  pending: Set<WorkspaceId>,
   diagnostics: DiagnosticSink = noDiagnostics,
 ): Promise<FirstPromptResult> {
   services.signal?.throwIfAborted()
@@ -66,36 +56,25 @@ export async function createAndSendProjectlessSession<Input, PreparedTitle exten
   services.signal?.throwIfAborted()
   diagnostics('title.preparation.finished')
   let path: string | undefined
-  let registeredPath: string | undefined
-  let workspaceId: WorkspaceId | undefined
-  let sessionId: SessionId | undefined
-  let workspaceUnconfirmed = false
-  const deleteWorkspace = async () => {
-    if (workspaceId === undefined) return
-    const snapshot = host.list?.getSnapshot()
-    if (snapshot?.phase === 'ready') {
-      const current = snapshot.items.find(item => item.workspaceId === workspaceId)
-      if (current === undefined) return
-      if (current.path !== registeredPath || current.sessionIds.some(id => id !== sessionId)) {
-        throw new Error('临时工作区已关联其他会话或目录，已保留')
-      }
+  const sessionId = title.sessionId
+  let creating = false
+  let conflictingId = false
+  const verifyBlank = async () => {
+    const row = await host.lookup(sessionId)
+    if (conflictingId || !row || row.sessionId !== sessionId || row.cwd !== path || row.blank !== true || row.running
+      || sessions.list.getSnapshot().byId[sessionId]?.blank === false) {
+      throw new Error('无法确认空白会话及其工作目录，已保留资源和草稿。')
     }
-    await host.delete(workspaceId)
   }
   const rollback = recoverableCleanup([
     async () => {
-      if (sessionId === undefined) return
-      if (sessions.list.getSnapshot().byId[sessionId]?.blank === false) {
-        throw new Error('会话已包含消息，已保留')
-      }
+      if (!creating) return
+      await verifyBlank()
+      await services.verifyOwnership(title)
       await host.archiveSession(sessionId)
     },
-    deleteWorkspace,
-    async () => { await services.removeDirectory(title) },
-    async () => {
-      if (workspaceId !== undefined) pending.delete(workspaceId)
-      diagnostics('session.abandoned')
-    },
+    () => services.removeDirectory(title),
+    async () => { diagnostics('session.abandoned') },
   ])
   const tryRollback = async () => {
     try { await rollback() } catch (error) {
@@ -107,57 +86,44 @@ export async function createAndSendProjectlessSession<Input, PreparedTitle exten
   try {
     path = await services.provisionDirectory(title)
     services.signal?.throwIfAborted()
-    workspaceUnconfirmed = true
-    const workspace = await host.create({ path }).catch(error => {
-      workspaceUnconfirmed = !workspaceRegistrationRejected(error)
-      throw error
-    })
-    if (workspace.sessionIds.length > 0) throw new Error('分配的工作区已有关联的会话')
-    workspaceUnconfirmed = false
-    workspaceId = workspace.workspaceId
-    registeredPath = workspace.path
-    registry.remember(workspaceId)
-    pending.add(workspaceId)
-    diagnostics('workspace.registered', { workspaceId })
+    diagnostics('session.creation.started', { sessionId })
+    creating = true
+    try {
+      conflictingId = await services.createSession(path, title) !== sessionId
+    } catch (error) {
+      const code = (error as { rpcError?: { code?: string } })?.rpcError?.code
+      if (code === 'gateway/bad-request' || code === 'agent-preset/not-found') {
+        creating = false
+        throw error
+      }
+      // The create response can be lost. Only a matching host record permits progress.
+    }
+    await verifyBlank()
     services.signal?.throwIfAborted()
-    sessionId = services.createSession === undefined
-      ? await host.connectWorkspace(workspaceId)
-      : await services.createSession(workspaceId, title)
-    diagnostics('session.created', { sessionId, workspaceId })
+    diagnostics('session.created', { sessionId })
     await services.bindPreparedTitle(sessionId, title)
+    await services.verifyOwnership(title)
     services.signal?.throwIfAborted()
   } catch (error) {
     diagnostics('session.creation.failed', { code: diagnosticErrorCode(error) })
-    if (workspaceUnconfirmed) {
-      // A lost registration response can leave a real Workspace using this directory.
-      await services.commitDirectory(title).catch(services.onError)
-      throw new Error('无法确认临时工作区的归属，已保留目录及草稿。', { cause: error })
-    }
     await tryRollback()
     throw error
   }
 
-  const receipt = { sessionId, workspaceId, path }
+  const receipt = { sessionId, path }
   let acceptance: PromptAcceptance
   try { acceptance = await services.send(sessionId, input) } catch (error) {
     // The transport may have lost a successful response.
     acceptance = 'unknown'
     services.onError(error)
   }
-  diagnostics(`prompt.${acceptance}`, { sessionId, workspaceId })
+  diagnostics(`prompt.${acceptance}`, { sessionId })
   if (acceptance === 'rejected') {
     await tryRollback()
     return { acceptance }
   }
 
-  const finish = recoverableCleanup([
-    () => services.commitDirectory(title),
-    async () => {
-      await deleteWorkspace()
-      pending.delete(receipt.workspaceId)
-      diagnostics('workspace.detached', { sessionId, workspaceId })
-    },
-  ])
+  const finish = recoverableCleanup([() => services.commitDirectory(title)])
   let opened = false
   const accept = () => {
     if (opened) return finish
@@ -165,7 +131,7 @@ export async function createAndSendProjectlessSession<Input, PreparedTitle exten
     try {
       if (services.isCurrentTarget()) {
         sessions.open(receipt.sessionId)
-        diagnostics('session.opened', { sessionId, workspaceId })
+        diagnostics('session.opened', { sessionId })
       }
     } catch (error) {
       diagnostics('client.failed', { sessionId, code: diagnosticErrorCode(error) })

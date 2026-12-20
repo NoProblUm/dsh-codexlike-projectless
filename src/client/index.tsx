@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -15,7 +16,7 @@ import type {
   PropsRuntime,
   StoredEntry,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import type { DirectoryFlowOwnerProps, UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import {
   Button,
   IconFolderCloseRegular,
@@ -27,9 +28,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   PROJECTLESS_ENTRY_ID,
-  createProjectlessRegistry,
   requestProjectlessSettings,
-  resolvePickerSelection,
 } from './session.ts'
 import { PROJECTLESS_LOCALE_NS, projectlessLocales } from './locales.ts'
 import { PROJECTLESS_RPC_CHANNEL, projectlessEndpoint } from '../shared/rpc.ts'
@@ -61,9 +60,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 interface PickerActions {
   createWorkspace(input: { path: string }): Promise<WorkspaceView>
-  createProjectlessSession(): Promise<SessionId>
-  selectWorkspace(workspaceId: WorkspaceId): Promise<void>
-  isProjectlessWorkspace(workspace: WorkspaceView): boolean
+  transfer(workspaceId: WorkspaceId | undefined, confirm: () => Promise<boolean>): Promise<void>
+  bindClear(handler: () => void): () => void
   hooks: {
     directoryFlow: HostObservable<boolean>
   }
@@ -76,10 +74,6 @@ type PickerProps =
   & PropsHooks<PickerActions['hooks']>
   & PropsLocale<typeof PROJECTLESS_LOCALE_NS>
 
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason)
-}
-
 /** Shadow-compatible replacement for the built-in WorkspacePicker. */
 function ProjectlessWorkspacePicker({
   open,
@@ -89,9 +83,8 @@ function ProjectlessWorkspacePicker({
   onClose,
   useWorkspaces,
   createWorkspace,
-  createProjectlessSession,
-  selectWorkspace,
-  isProjectlessWorkspace,
+  transfer,
+  bindClear,
   useDirectoryFlow,
   renderSlot,
   t,
@@ -101,14 +94,23 @@ function ProjectlessWorkspacePicker({
   const [flowOpen, setFlowOpen] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
 
-  const selection = resolvePickerSelection(
-    workspaceState.items,
-    selectedId,
-    isProjectlessWorkspace,
-  )
-  const workspaceItems: MenuEntry[] = selection.projects.map(workspace => ({
+  const [query, setQuery] = useState('')
+  useEffect(() => { if (!open) setQuery('') }, [open])
+  const projects: readonly WorkspaceView[] = workspaceState.items
+  const index = useMemo(() => open && projects.length > 1
+    ? new TextSearchIndex(projects, row => ({ fuzzy: [row.title], substring: [row.path] }))
+    : undefined, [open, projects])
+  const label = (row: WorkspaceView) => {
+    const peers = projects.filter(other => other.workspaceId !== row.workspaceId && other.title === row.title)
+    if (!peers.length) return row.title
+    const parts = row.path.split(/[\\/]/)
+    let suffix = parts.pop()!
+    while (parts.length && peers.some(peer => peer.path.replaceAll('\\', '/').endsWith(suffix))) suffix = parts.pop() + '/' + suffix
+    return <span title={row.path}>{row.title} · {suffix}</span>
+  }
+  const workspaceItems: MenuEntry[] = (index?.search(query) ?? projects).map(workspace => ({
     id: workspace.workspaceId,
-    label: workspace.title,
+    label: label(workspace),
     icon: <IconFolderCloseRegular size={16} />,
     disabled: busy,
   }))
@@ -137,17 +139,22 @@ function ProjectlessWorkspacePicker({
   const run = (operation: () => Promise<void>): void => {
     if (busy) return
     setBusy(true)
-    void operation().catch((reason: unknown) => {
-      setModalError(errorMessage(reason))
+    void operation().catch(() => {
+      setModalError(t('transfer.failed'))
     }).finally(() => {
       setBusy(false)
     })
   }
 
+  const [resolveConflict, setConflict] = useState<((yes: boolean) => void) | null>(null)
+  const choose = (id?: WorkspaceId) => transfer(id, () => new Promise<boolean>(resolve => setConflict(() => resolve)))
+  useEffect(() => bindClear(() => run(() => choose())), [bindClear, busy])
+  useEffect(() => () => resolveConflict?.(false), [resolveConflict])
+  const settle = (replace: boolean) => { resolveConflict?.(replace); setConflict(null) }
   const handleSelect = (id: string): void => {
     if (id === PROJECTLESS) {
       onClose()
-      run(async () => { await createProjectlessSession() })
+      run(() => choose())
       return
     }
     if (id === ADD_WORKSPACE) {
@@ -157,7 +164,7 @@ function ProjectlessWorkspacePicker({
       return
     }
     onClose()
-    run(() => selectWorkspace(id as WorkspaceId))
+    run(() => choose(id as WorkspaceId))
   }
 
   const directoryFlowOwner: DirectoryFlowOwnerProps = {
@@ -167,7 +174,7 @@ function ProjectlessWorkspacePicker({
       run(async () => {
         try {
           const workspace = await createWorkspace({ path })
-          await selectWorkspace(workspace.workspaceId)
+          await choose(workspace.workspaceId)
         } finally {
           setFlowOpen(false)
         }
@@ -182,12 +189,21 @@ function ProjectlessWorkspacePicker({
 
   return (
     <>
+      <Modal open={resolveConflict !== null} onClose={() => settle(false)} closeLabel={t('transfer.cancel')}
+        title={t('transfer.title')} footer={<>
+          <Button variant="outline" autoFocus onClick={() => settle(false)}>{t('transfer.cancel')}</Button>
+          <Button variant="primary" onClick={() => settle(true)}>{t('transfer.replace')}</Button>
+        </>}>
+        {t('transfer.warning')}
+      </Modal>
       <Menu
         open={open}
         anchor={null}
         items={workspaceItems}
         footer={footer}
-        selectedId={selection.selectedId ?? PROJECTLESS}
+        maxVisibleRows={6}
+        search={projects.length > 1 ? { label: t('picker.search'), value: query, onChange: setQuery, emptyMessage: t('picker.empty'), skipAutoFocusOnTouch: true } : undefined}
+        selectedId={selectedId ?? PROJECTLESS}
         onSelect={handleSelect}
         onClose={onClose}
         side="bottom"
@@ -256,13 +272,6 @@ function installStyles(): () => void {
 
 type LooseRegister = (options: Record<string, unknown>, component: unknown) => () => void
 
-/**
- * DSH 0.2 lets exactly one entry declare a hole and render only holes it
- * declared, and the built-in picker already declares the hero directory-flow
- * hole. Re-register whatever occupies that hole (the native chooser or the
- * in-app browser) into this picker's own hole so "Add workspace…" keeps the
- * composed picking interaction.
- */
 function mirrorDirectoryFlow(slots: SlotRegistry): () => void {
   const register = slots.register.bind(slots) as unknown as LooseRegister
   let mirrored: readonly StoredEntry[] | undefined
@@ -294,29 +303,6 @@ function mirrorDirectoryFlow(slots: SlotRegistry): () => void {
 export const name = PACKAGE_ID
 export const inject = ['connection', 'locale', 'slots', 'sessions', 'workspaces', 'uiWorkspace', 'conversation', 'remote']
 
-/**
- * DSH 0.2 split the old combined Workspace face: registrations live on
- * `ctx.workspaces`, blank-Session connection, navigation and archival on
- * `ctx.uiWorkspace`.
- */
-function projectlessHost(ctx: Context) {
-  const workspaces = ctx.workspaces
-  const ui: UiWorkspace = ctx.uiWorkspace
-  const sessions = {
-    list: ctx.sessions.list,
-    open: (sessionId: SessionId) => { ui.openSession(sessionId) },
-  }
-  const host = {
-    list: workspaces.list,
-    create: (input: { path: string }) => workspaces.create(input),
-    delete: (workspaceId: WorkspaceId) => workspaces.delete(workspaceId),
-    rename: (workspaceId: WorkspaceId, title: string) => workspaces.rename(workspaceId, title),
-    connectWorkspace: (workspaceId: WorkspaceId) => ui.connectWorkspace(workspaceId),
-    archiveSession: (sessionId: SessionId) => ui.archiveSession(sessionId),
-  }
-  return { host, sessions }
-}
-
 /** Install a priority -1 picker; DSH's built-in priority 0 picker remains the automatic fallback. */
 export function apply(ctx: Context): void {
   ctx.effect(installStyles, `${PACKAGE_ID}: styles`)
@@ -332,7 +318,7 @@ export function apply(ctx: Context): void {
     inject: () => ({ rpc, browse: () => ctx.uiWorkspace.pickDirectory(), adapter }),
   }, RuntimeSettings), `${PACKAGE_ID}: settings and runtime status`)
   // Do not return an RPC promise to the initial loader: transport starts after it.
-  ctx.inject(['remote.session', 'remote.agentPresets', 'remote.permissionPresets', 'remote.commands'], scope => {
+  ctx.inject(['remote.models', 'remote.session', 'remote.agentPresets', 'remote.permissionPresets', 'remote.commands'], scope => {
     let active = true
     scope.effect(() => () => { active = false })
     void rpc.call(PROJECTLESS_RPC_CHANNEL, projectlessEndpoint('runtime-status'), {}).then(result => {
@@ -350,9 +336,15 @@ function RuntimeSettings(props: Parameters<typeof ProjectlessSettings>[0] & { ad
 }
 
 function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClientRuntime>): void {
-  const { host } = projectlessHost(ctx)
-  const registry = createProjectlessRegistry()
-  const pendingWorkspaceIds = new Set<WorkspaceId>()
+  const host = {
+    async lookup(id: SessionId) {
+      const session = ctx.get('remote.session') as { list(input: object): Promise<{ ok: boolean, value: { items: { sessionId: SessionId, cwd?: string, blank: boolean, running: boolean }[] } }> }
+      const result = await session.list({})
+      if (!result.ok) throw new Error('无法核对宿主会话')
+      return result.value.items.find(row => row.sessionId === id)
+    },
+    archiveSession: (id: SessionId) => ctx.uiWorkspace.archiveSession(id),
+  }
   const rpc = ctx.connection.rpc as unknown as ClientConnectionRpc
   let diagnosticsEnabled = false
   let loggingFailed = false
@@ -370,9 +362,6 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
     console.error(PACKAGE_ID, diagnosticErrorCode(error))
     diagnostics('client.failed', { code: diagnosticErrorCode(error) })
   }
-  const isProjectlessWorkspace = (workspace: WorkspaceView): boolean => (
-    pendingWorkspaceIds.has(workspace.workspaceId) || registry.has(workspace.workspaceId)
-  )
   const directoryFlow: HostObservable<boolean> = {
     getSnapshot: () => ctx.slots.entries(DIRECTORY_FLOW).length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe(DIRECTORY_FLOW, listener),
@@ -387,17 +376,20 @@ function installBusiness(ctx: Context, adapter: ReturnType<typeof activateClient
     // to archive its Sessions merely from an empty-looking workspace.
     return () => { disposed = true }
   }, `${PACKAGE_ID}: diagnostics settings`)
-  const drafts = installProjectlessDrafts(ctx, host, pendingWorkspaceIds, diagnostics, onError, adapter, registry)
+  const drafts = installProjectlessDrafts(ctx, host, diagnostics, onError, adapter)
   ctx.on('projectless/is-session', drafts.isProjectlessSession)
   ctx.on('projectless/label', () => ctx.locale.bind(PROJECTLESS_LOCALE_NS)('picker.projectless'))
-  ctx.on('projectless/open-draft', () => drafts.start().then(() => {}))
+  let clear: (() => void) | undefined
+  ctx.on('projectless/open-draft', async () => { clear?.() })
   ctx.on('projectless/restore-draft', () => drafts.restore().then(() => {}))
   const actions = (): PickerActions => ({
-    createWorkspace: input => host.create(input),
-    selectWorkspace: drafts.switchWorkspace,
-    isProjectlessWorkspace,
+    createWorkspace: input => ctx.workspaces.create(input),
+    transfer: drafts.transfer,
+    bindClear(handler) {
+      clear = handler
+      return () => { if (clear === handler) clear = undefined }
+    },
     hooks: { directoryFlow },
-    createProjectlessSession: drafts.start,
   })
 
   ctx.slots.inject('conversation.hero.workspace', () => ctx.slots.register(

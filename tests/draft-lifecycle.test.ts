@@ -61,7 +61,7 @@ test('global new inherits current project; projectless stays local and explicit 
     uiWorkspace: { openSession: open, async openWorkspace(workspaceId: string) { const id = await sessions.create({ workspaceId }); open(id) } },
     conversation: { input: { requestDraftInitialization(binding: { id: string }, options: unknown) { initializations.set(binding.id, [...initializations.get(binding.id) ?? [], options]); return 'applied' } } }, connection: { rpc: {} },
     remote: {
-      session: { modelCatalog: () => success({ default: { provider: 'fixture', model: 'test' }, routableProviders: ['fixture'], groups: [{ id: 'fixture', models: [{ id: 'test' }] }] }) },
+      models: { catalog: () => success({ default: { provider: 'fixture', model: 'test' }, routableProviders: ['fixture'], groups: [{ id: 'fixture', models: [{ id: 'test' }] }] }) },
       agentPresets: { list: () => success({ presets: [] }) },
       permissionPresets: { catalog: () => success({ defaultPreset: 'edit' }) },
     },
@@ -71,7 +71,7 @@ test('global new inherits current project; projectless stays local and explicit 
   const flush = () => new Promise<void>(resolve => setImmediate(resolve))
   const errors: unknown[] = []
   try {
-    const drafts = installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => { errors.push(error) }, {
+    const drafts = installProjectlessDrafts(ctx as never, {} as never, () => {}, error => { errors.push(error) }, {
       admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {},
     })
     await flush()
@@ -177,7 +177,7 @@ test('concurrent requests during first draft creation share one draft and keep t
     conversation: { input: { requestDraftInitialization(_binding: unknown, options: unknown) { applied.push(options); return 'applied' } } },
     connection: { rpc: {} },
     remote: {
-      session: { async modelCatalog() { await catalogGate; return ok({ default: { provider: 'fixture', model: 'test' }, routableProviders: ['fixture'], groups: [{ id: 'fixture', models: [{ id: 'test' }] }] }) } },
+      models: { async catalog() { await catalogGate; return ok({ default: { provider: 'fixture', model: 'test' }, routableProviders: ['fixture'], groups: [{ id: 'fixture', models: [{ id: 'test' }] }] }) } },
       agentPresets: { async list() { return ok({ presets: [] }) } },
       permissionPresets: { async catalog() { return ok({ defaultPreset: 'edit' }) } },
     },
@@ -186,7 +186,7 @@ test('concurrent requests during first draft creation share one draft and keep t
   }
   const errors: unknown[] = []
   try {
-    installProjectlessDrafts(ctx as never, {} as never, new Set(), () => {}, error => errors.push(error), { admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {} })
+    installProjectlessDrafts(ctx as never, {} as never, () => {}, error => errors.push(error), { admission: () => undefined, async sendFirstPrompt() { return 'accepted' }, endFirstSend() {}, setRecovery() {} })
     const first = { prompt: 'first', whenDraftExists: 'append' }
     const second = { prompt: 'second', whenDraftExists: 'replace' }
     assert.equal(handlers.get('projectless/new-session')!(undefined, undefined, first), true)

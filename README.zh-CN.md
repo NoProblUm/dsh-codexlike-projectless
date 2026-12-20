@@ -4,15 +4,16 @@
 
 先写消息，首次发送时再创建项目目录。这个插件为 DeepSeek Harness 提供类似 Codex 的无项目会话体验，把会话目录按日期和主题组织起来。
 
-[下载 v2.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v2.0.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/2.0.0) · [变更日志](CHANGELOG.md) · [验收报告](docs/2.0.0-验收报告.md)
+[下载 v3.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v3.0.0) · [npm](https://www.npmjs.com/package/dsh-codexlike-projectless/v/3.0.0) · [变更日志](CHANGELOG.md) · [验收报告](docs/3.0.0-验收报告.md)
 
 ## 兼容版本
 
-**2.0.0 适配 Windows x64 DSH Desktop 0.2.2-rc.5**，仅限原版、`dirty=false` 的精确构建 `3f85d888b1297107937d9bd5b853f7e733e179a4`。适配层会核对实际构建号和原版模块指纹。
+**3.0.0** 仅适配 Windows x64 DSH Desktop 0.3.0-rc.4 的原版构建，要求模块指纹匹配、`dirty=false`，提交为 `63fc956a03bd0f5959dc06614651ee8016a6b53e`。
 
 | DSH Desktop | 插件版本 | 说明 |
 | --- | --- | --- |
-| 0.2.2-rc.5 | 2.0.0 | 上述 Windows x64 精确构建 |
+| 0.3.0-rc.4 | 3.0.0 | 仅限上述构建，隔离验收 |
+| 0.2.2-rc.5 | [2.0.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v2.0.0) | Windows x64 `3f85d888b1297107937d9bd5b853f7e733e179a4` |
 | 0.2.2-rc.3 | [1.4.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.4.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.5 | [1.3.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.3.0) | 使用对应发行说明中的已验证构建 |
 | 0.2.1-rc.3 | [1.2.0](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v1.2.0) | 使用对应发行说明中的已验证构建 |
@@ -23,7 +24,7 @@
 
 ## 安装与更新
 
-1. 下载 [dsh-codexlike-projectless-2.0.0.tgz](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/dsh-codexlike-projectless-2.0.0.tgz) 和 [SHA256SUMS](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/download/v2.0.0/SHA256SUMS)。
+1. 从 [GitHub Releases](https://github.com/NoProblUm/dsh-codexlike-projectless/releases/tag/v3.0.0) 下载 `dsh-codexlike-projectless-3.0.0.tgz` 和 `SHA256SUMS`。
 2. 核对包的 SHA-256，再通过 DSH 官方插件管理器导入本地包。
 3. 正常退出并重新打开整个 DSH。热启用可能显示“请正常重启应用”。
 4. 在 **设置 → 通用 → 无项目会话** 中选择工作区根目录并保存，确认运行时状态已就绪。
@@ -31,10 +32,10 @@
 PowerShell 校验命令：
 
 ```powershell
-Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
+Get-FileHash .\dsh-codexlike-projectless-3.0.0.tgz -Algorithm SHA256
 ```
 
-将结果与 `SHA256SUMS` 比较。从 Desktop 0.2.2-rc.3 和插件 1.4.0 升级时，使用备份的配置副本检查会话历史和已保存的根目录。重启前先保存未发送草稿。
+将结果与 `SHA256SUMS` 比较。从 Desktop 0.2.2-rc.5 和插件 2.0.0 升级时，使用备份的配置副本检查会话历史和已保存的根目录。重启前先保存未发送草稿。
 
 停用或卸载通过官方管理器操作，会释放插件的运行时包装，保留已经创建的会话、目录和用户文件。操作前请自行保存未发送正文。旧安装器留下的 `link:` 副本应先通过管理器移除，再导入发布包。
 
@@ -45,12 +46,14 @@ Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
 - 在无项目状态，普通新建、快捷键及侧栏“未分组”入口优先恢复最近符合条件的未发送草稿；没有候选时才创建本地草稿。项目内普通新建委托 DSH 的原生空白会话复用逻辑。
 - 带初始化参数的请求按宿主的保留、替换或追加策略处理；指定 Agent 预设时，不复用明确列出其他预设的草稿。初始化不会自动发送消息。
 
+从项目菜单或关闭图标切换时，正文、引用、附件及控制项随未发送草稿转移。目标有内容时可取消或确认替换。进入真实项目后使用原生草稿存储。历史导航不会迁移内容。
+
 首次发送前，草稿不会创建真实 Host Session、Workspace 或任务目录。发送时：
 
-1. DSH 原生标题服务使用所选模型生成主题；失败时使用原生回退标题。
+1. 标题生成最多等待 5 秒。超时或失败使用原生回退标题，纯附件使用附件主题。
 2. 插件创建 `根目录/YYYY-MM-DD/主题`，重名时追加 `_2`、`_3`，再创建一个真实 Session。
 3. 正文、附件和所选控制项经原生发送链路提交。
-4. 确认接收后打开会话，后台注销临时 Workspace。会话随后归入「未分组」，原目录、cwd 和历史随会话保留。
+4. 直接指定 cwd 创建的会话在确认接收后打开，归入「未分组」，全程无需临时 Workspace。
 
 原生输入框、项目按钮和 Agent 模式栏保持原位；已发送页保留原生布局，不额外插入项目栏。发送结果无法确认时，插件禁止重发并保留不确定资源，等待原生持久会话状态对账。「查看会话」可打开当前记录。清理失败时使用「重试清理」，即可从失败的资源操作继续。
 
@@ -84,10 +87,10 @@ Get-FileHash .\dsh-codexlike-projectless-2.0.0.tgz -Algorithm SHA256
 
 ## 验证与限制
 
-宿主构建、自动化检查与隔离 Desktop 实测范围见[验收报告](docs/2.0.0-验收报告.md)。
+测试范围和已知限制见 [3.0.0 验收报告](docs/3.0.0-验收报告.md)。
 
-- 草稿正文、引用、附件和控制项仅在客户端内存中保留，不跨刷新、关闭或重启保存。项目选择和保存的根目录可以持久化。
-- Git Graph 0.4.6、其他第三方插件组合和宿主安装程序覆盖升级仍待实测。
+- 无项目草稿正文、引用、附件和控制项仅在客户端内存中保留，不跨刷新、关闭或重启保存。项目选择和保存的根目录可以持久化。
+- Git Graph 0.4.6 已做基本组合测试。真实仓库的自动隔离、其他插件组合及宿主覆盖升级仍待验证。
 - 需要真实 Session 或执行目录的工具、任务和命令，在首次消息创建真实会话之后使用。
 
 ## 开发

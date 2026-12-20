@@ -13,7 +13,8 @@ export function createDiagnosticLogger(
   let sequence = 0
   const emit: DiagnosticSink = (event, fields = {}) => {
     if (!enabled || failed) return
-    const line = JSON.stringify({ time: new Date().toISOString(), sequence: ++sequence, event, ...fields }) + '\n'
+    const { rpcId, sessionId, endpoint, code } = fields
+    const line = JSON.stringify({ time: new Date().toISOString(), sequence: ++sequence, event, rpcId, sessionId, endpoint, code }) + '\n'
     writes = writes.then(async () => {
       if (failed) return
       await mkdir(dirname(file), { recursive: true })

@@ -10,7 +10,7 @@ export interface PreparedTitle {
 }
 
 export interface NativeTitleBridge {
-  prepareProjectlessTitle(text: string, route: { provider: string, model: string }, sessionId: string, signal: AbortSignal): Promise<PreparedTitle>
+  prepareProjectlessTitle(text: string, route: { provider: string, model: string }, sessionId: string, signal: AbortSignal, attachmentsOnly?: boolean): Promise<PreparedTitle>
   bindProjectlessTitle(sessionId: string, token: string): void
 }
 
@@ -27,11 +27,11 @@ export type NativeConversation = IConversation & {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'projectless/reconcile'(): void
     'projectless/label'(): string | undefined
     'projectless/open-draft'(): Promise<void> | undefined
     'projectless/restore-draft'(): Promise<void> | undefined
     'projectless/new-session'(workspaceId?: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, currentSessionId?: SessionId, options?: import('@deepseek-ai/dsh-client-ui-workspace/client').StartSessionOptions): true | undefined
-    'projectless/select-workspace'(workspaceId: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId): Promise<void> | undefined
     'projectless/is-session'(sessionId: SessionId): boolean | undefined
     'projectless/first-send'(session: SessionFace, text: string, attachmentIds: readonly DraftAttachmentId[], mode: 'queue' | 'steer', signal: AbortSignal): Promise<SubmitOutcome> | undefined
     'projectless/draft-rpc'(endpoint: string, args: readonly unknown[], signal: AbortSignal): Promise<unknown> | undefined

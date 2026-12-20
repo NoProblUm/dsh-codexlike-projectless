@@ -10,13 +10,15 @@ window.__ModuleLoader__.load({ id: 'dsh-runtime-acceptance', factory: () => ({
       snapshot: () => ({ sessions: sessions.list.getSnapshot(), workspaces: workspaces.list.getSnapshot() }),
       status: () => ctx.connection.rpc.call('/api', 'dsh-codexlike-projectless/runtime-status', {}),
     }
-    ctx.inject(['remote.session'], scope => { globalThis.__DSH_ACCEPTANCE__.hostList = () => scope.remote.session.list({}) })
+    ctx.inject(['theme'], scope => { globalThis.__DSH_ACCEPTANCE__.theme = id => scope.theme.setTheme(id) })
+    ctx.inject(['remote.models'], scope => { globalThis.__DSH_ACCEPTANCE__.catalog = () => scope.remote.models.catalog() })
+    ctx.inject(['remote.session'], scope => { globalThis.__DSH_ACCEPTANCE__.hostList = () => scope.remote.session.list({}); globalThis.__DSH_ACCEPTANCE__.pick = input => scope.remote.session.selectModel(input) })
     ctx.inject(['remote.pluginManager'], scope => {
       globalThis.__DSH_ACCEPTANCE__.manager = {
         install: spec => scope.remote.pluginManager.installBundle(spec, { requestId: crypto.randomUUID() }),
         enable: (name, enabled) => scope.remote.pluginManager.setBundleEnabled(name, enabled),
         remove: name => scope.remote.pluginManager.removeBundle(name),
-        list: () => scope.remote.pluginManager.listBundles(),
+        list: () => scope.remote.pluginManager.listBundles({}),
       }
     })
     ctx.effect(() => () => { off(); delete globalThis.__DSH_ACCEPTANCE__ })

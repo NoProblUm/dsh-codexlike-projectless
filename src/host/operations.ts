@@ -13,6 +13,7 @@ type Operation = {
   expires: number
   queue: Promise<void>
   directory?: { root: Identity, date: Identity, task: Identity }
+  bound?: boolean
   settled?: { kind: 'committed' } | { kind: 'rolled-back', result: Removal }
 }
 
@@ -98,9 +99,11 @@ async function allocate(operation: Operation): Promise<NonNullable<Operation['di
   }
 }
 
-async function rollback(directory: Operation['directory']): Promise<Removal> {
+async function rollback(operation: Operation, verify?: (id: string, path: string, allowMissing: boolean) => void): Promise<Removal> {
+  const { directory } = operation
   if (!directory) return 'absent'
   if (!await currentDirectory(directory)) return 'retained'
+  verify?.(operation.sessionId, directory.task.path, !operation.bound)
   try {
     await rmdir(directory.task.path)
     return 'removed'
@@ -124,7 +127,10 @@ export function createDirectoryOperations() {
     if (!operation || operation.expires <= Date.now()) {
       return Promise.reject(new InvalidOperationError('首发操作已过期或无效'))
     }
-    const result = operation.queue.then(() => action(operation))
+    const result = operation.queue.then(() => {
+      if (operation.expires <= Date.now()) throw new InvalidOperationError('首发操作已过期或无效')
+      return action(operation)
+    })
     operation.queue = result.then(() => {}, () => {})
     return result
   }
@@ -147,20 +153,21 @@ export function createDirectoryOperations() {
         return operation.directory.task.path
       })
     },
-    bind(token: string, sessionId: string, bindTitle: () => void) {
+    bind(token: string, sessionId: string, bindTitle: (path: string) => void) {
       return use(token, async operation => {
         if (operation.settled || !operation.directory || operation.sessionId !== sessionId) {
           throw new InvalidOperationError('标题与当前首发操作不匹配')
         }
         if (!await currentDirectory(operation.directory)) throw new InvalidOperationError('任务目录已更改')
-        bindTitle()
+        bindTitle(operation.directory.task.path)
+        operation.bound = true
       })
     },
-    rollback(token: string) {
+    rollback(token: string, verify?: (id: string, path: string, allowMissing: boolean) => void) {
       return use(token, async operation => {
         if (operation.settled?.kind === 'committed') throw new InvalidOperationError('该会话已经接收首条消息')
         if (operation.settled) return operation.settled.result
-        const result = await rollback(operation.directory)
+        const result = await rollback(operation, verify)
         operation.settled = { kind: 'rolled-back', result }
         operation.expires = Date.now() + 60_000
         return result

@@ -1,12 +1,7 @@
-/**
- * Wire address of the Host half. DSH 0.2's `connection.rpc.handle` resolves
- * `webServer` from the Connection plugin's own fiber, so third-party channels
- * cannot mount; the endpoints ride the already-authenticated shared `/api`
- * channel as exact Fetch routes instead.
- */
+/** Exact /api Fetch routes run behind rc.4 Connection's owner-only check. */
 export const PROJECTLESS_RPC_CHANNEL = '/api'
 export const PROJECTLESS_RPC_PREFIX = 'dsh-codexlike-projectless'
-export const PROJECTLESS_ENDPOINTS = ['create-directory', 'get-root', 'remove-directory', 'commit-directory', 'log-event', 'prepare-title', 'bind-title', 'save-root', 'runtime-status'] as const
+export const PROJECTLESS_ENDPOINTS = ['create-directory', 'get-root', 'remove-directory', 'commit-directory', 'log-event', 'prepare-title', 'bind-title', 'check-session', 'save-root', 'runtime-status'] as const
 export type ProjectlessEndpoint = typeof PROJECTLESS_ENDPOINTS[number]
 
 /** Channel-relative endpoint passed to `ClientConnectionRpc.call`. */

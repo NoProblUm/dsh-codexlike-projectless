@@ -1,0 +1,19 @@
+{
+  "version": "0.3.0-rc.4",
+  "build": "63fc956a03bd0f5959dc06614651ee8016a6b53e",
+  "dirty": false,
+  "asar": "715c9f5238f0a22f374506f3c529efb6f5085119703e8a7acc47e1982f58f80e",
+  "modules": {
+    "dsh-client-file-upload/lib/client.js": "f11ff8420f16e9f0b8ed3749332dccb03fd9c06deb5efb5b3f6abef8352b3638",
+    "dsh-api-gateway/lib/client.browser.js": "f4ff736cb9eba31499c95eecdaadb87969b46a5edcff310d9009aa32ef032441",
+    "dsh-api-session-controller/lib/client.js": "342d90e4843ff89d91e6fba1d7ad9749f102bb375480667a6197025466230054",
+    "dsh-api-workspace-controller/lib/client.js": "1f87227f100f8ac04a773836a012d0d39030caa77639a02570d49141c1e4e51a",
+    "dsh-client-connection/lib/index.js": "afb7e16a34fa8fb4f765cf2dbe0775eaabe1cafb62b9f1bbe91a9690b2d57987",
+    "dsh-api-gateway/lib/index.js": "9040b94bf15da33ff8a0756e7cd408b269c149657d5ca3a1b1692892a22bf1b0",
+    "dsh-client-ui-conversation/lib/client.js": "d1d427a7d8012fca7f5f6757a1ecaa0d3547576217cbbf8903b2f7010591481b",
+    "dsh-client-ui-workspace/lib/client.js": "b8a77e44b833d2d5893201fdef8ffb3b210eb227032f72b946c3fd86eb466227",
+    "dsh-session-title/lib/index.js": "ce9aa7dbadd91cae0fc8c348d228951f2cf8b768ef724e973db03f8b2f3c8446",
+    "dsh-api-session-controller/lib/index.js": "b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28"
+  },
+  "plugin": "3.0.0"
+}

@@ -1,5 +1,21 @@
 # Changelog / 变更日志
 
+## 3.0.0 - 2026-12-20
+
+### 简体中文
+
+- 适配 Windows x64 DSH Desktop 0.3.0-rc.4 构建 `63fc956a03bd0f5959dc06614651ee8016a6b53e`，校验宿主和运行时模块指纹。使用 Desktop 0.2.2-rc.5 的用户请继续使用插件 2.0.0。
+- 首发直接在任务目录创建未分组会话，取消临时工作区。标题等待上限为 5 秒，超时后使用备用标题。
+- 切换项目时可携带草稿、附件、模型和权限设置。覆盖前确认，转移失败时保留来源并恢复目标状态。
+- 首发回执丢失时按请求 ID 核对，结果未知时禁止自动重发。加强目录回收前的归属检查及断连、停用时的附件清理。
+
+### English
+
+- Support Windows x64 DSH Desktop 0.3.0-rc.4 build `63fc956a03bd0f5959dc06614651ee8016a6b53e` with build and runtime module checks. Stay on plugin 2.0.0 for Desktop 0.2.2-rc.5.
+- Create ungrouped sessions directly in the task directory without a temporary workspace. Fall back to a local title after five seconds.
+- Carry drafts, attachments, model choices and permissions across project switches. Confirm replacements and restore draft state if a transfer fails.
+- Reconcile missing acknowledgements by request ID and block automatic retries while delivery is uncertain. Recheck directory ownership before cleanup and release attachment resources on interruption.
+
 ## 2.0.0 - 2026-12-10
 
 ### 简体中文

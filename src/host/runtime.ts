@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { NativeTitleBridge, PreparedTitle } from '../shared/native.ts'
-import { ADAPTER_ID, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, TARGET_DSH_VERSION, originalInstance, wrapRuntimeMethod, type RuntimeStatus } from '../shared/runtime.ts'
+import { ADAPTER_ID, TARGET_MODULES, RUNTIME_PACKAGE_VERSION, TARGET_BUILD, TARGET_DSH_VERSION, originalInstance, wrapRuntimeMethod, type RuntimeStatus } from '../shared/runtime.ts'
 
 const installations = new WeakMap<object, { status: RuntimeStatus, title: NativeTitleBridge }>()
 
@@ -22,6 +22,7 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
   const status: RuntimeStatus = { state: 'checking', reason: '正在检查宿主兼容性', adapter: ADAPTER_ID, version: RUNTIME_PACKAGE_VERSION, build: TARGET_BUILD, missingCapabilities: [] }
   const disposers: (() => void)[] = []
   let active = true
+  const lifetime = new AbortController()
   try {
     const archive = process.argv.map(arg => /^(.*?\.asar)(?:[/\\]|$)/i.exec(arg)?.[1]).find(Boolean)
     if (process.platform !== 'win32' || process.arch !== 'x64' || !archive) throw new Error(`仅支持已验证的 Windows x64 Desktop ${TARGET_DSH_VERSION} 构建`)
@@ -49,8 +50,15 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         session.append('session/title', { title: item.title, messageSeqs: [event.seq], source: item.source })
       })
     }))
+    const sweep = setInterval(() => {
+      for (const entries of [prepared, bound]) {
+        for (const [id, item] of entries) if (item.expires <= Date.now()) entries.delete(id)
+      }
+    }, 60000)
+    sweep.unref()
+    disposers.push(() => clearInterval(sweep))
     const title: NativeTitleBridge = {
-      async prepareProjectlessTitle(text, route, sessionId, signal): Promise<PreparedTitle> {
+      async prepareProjectlessTitle(text, route, sessionId, signal, attachmentsOnly): Promise<PreparedTitle> {
         if (!active) throw new Error('Runtime adapter disposed')
         service.assertServiceActive()
         const events: [string, unknown][] = []
@@ -58,9 +66,19 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         let result: any
         let source: any = { kind: 'fallback' }
         const registration = service.registration
-        if (registration && !registration.closing) {
+        if (!attachmentsOnly && registration && !registration.closing) {
           try {
-            const generated = await service.track(registration.provider.generate({ session: { id: sessionId, append: (type: string, data: unknown) => events.push([type, data]) }, messages, route, signal: AbortSignal.any([signal, service.lifetime.signal]) }), registration)
+            const deadline = AbortSignal.any([signal, lifetime.signal, service.lifetime.signal, AbortSignal.timeout(5000)])
+            const generated = await Promise.race([
+              service.track(registration.provider.generate({
+                session: { id: sessionId, append(type: string, data: unknown) {
+                  if (!deadline.aborted) events.push([type, data])
+                } },
+                messages, route, signal: deadline,
+              }), registration),
+              new Promise<never>((_, reject) => deadline.addEventListener('abort', () => reject(deadline.reason), { once: true })),
+            ])
+            deadline.throwIfAborted()
             result = service.validateResult(generated, messages)
             source = { kind: 'provider', provider: registration.provider.id, ...result.model ? { model: result.model } : {} }
           } catch (error) {
@@ -91,7 +109,7 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
         bound.set(sessionId, { ...item, token })
       },
     }
-    ctx.effect(() => () => { active = false; prepared.clear(); bound.clear(); for (const dispose of disposers.reverse()) dispose(); installations.delete(key) })
+    ctx.effect(() => () => { active = false; lifetime.abort(); prepared.clear(); bound.clear(); for (const dispose of disposers.reverse()) dispose(); installations.delete(key) })
     status.state = 'ready'
     status.reason = '宿主运行时适配已就绪'
     const runtime = { status, title }
@@ -105,17 +123,4 @@ export function activateHostRuntime(ctx: Context): { status: RuntimeStatus, titl
     status.missingCapabilities = [status.reason]
     return { status }
   }
-}
-
-// Both verified Windows x64 0.2.2-rc.5 archives carry this build and module set.
-const TARGET_MODULES: Record<string, string> = {
-  'dsh-client-file-upload/lib/client.js': '57e8b8c03c98f1a59b03a0a7b9c8fd0b70d48724961dd68a4aef49c4bf860b96',
-  'dsh-api-gateway/lib/client.browser.js': '3b505de5bca1cd96de580895ce752384e572eb4ffefbe1684f0c65b1c6ade7c8',
-  'dsh-api-session-controller/lib/client.js': 'e9af25a01168a8405730c107471cbd6befccfab3294e793b10e1467c57255852',
-  'dsh-api-workspace-controller/lib/client.js': '70b58daaf44c3c3e7cd0bf9674a1c8a68d612e53338f59eaa891c7bac588021b',
-  'dsh-client-connection/lib/index.js': '0ebcca7583e082716f79b0b55bc1749d48269cc8db2989b043b321b57abd3684',
-  'dsh-api-gateway/lib/index.js': '91abae7edfaa2bf3154680829e77b1f341aa01ba9094795aa70b96ff3e15f52b',
-  'dsh-client-ui-conversation/lib/client.js': '2c3c39fddb37df9ee1168c279259aebb7cf484651a7e978ce9baaaf24d142a60',
-  'dsh-client-ui-workspace/lib/client.js': '9695de66609c6fbe0857da1d1b4b7456a543b962bf1c19ab210ec5ef688cf9c7',
-  'dsh-session-title/lib/index.js': '30fce2347da124b1d37e5fe4d1c423cd9ace06daf31f2329ca91e1a6201b0b73',
 }

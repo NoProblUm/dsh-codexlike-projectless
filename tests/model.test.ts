@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller'
-import { requireCatalogSelection } from '../src/client/model.ts'
+import type { ModelCatalog } from '../src/client/model.ts'
+import { draftSelection, requireCatalogSelection } from '../src/client/model.ts'
 
 const selection = { provider: 'host-provider', model: 'host-route', reasoningEffort: 'host-effort' }
 const catalog: ModelCatalog = {
@@ -17,4 +17,14 @@ test('unavailable catalog, route or effort blocks the frozen selection without f
   assert.throws(() => requireCatalogSelection(catalog, { ...selection, model: 'other' }), /目录不可用/)
   assert.throws(() => requireCatalogSelection(catalog, { ...selection, reasoningEffort: 'other' }), /推理强度/)
   assert.equal(selection.model, 'host-route')
+})
+
+test('an unroutable host default allows editing but never replaces a deliberate selection', () => {
+  const empty = { ...catalog, groups: [], routableProviders: [] }
+  assert.equal(draftSelection(empty, null), undefined)
+  assert.equal(draftSelection(undefined), undefined)
+  assert.equal(draftSelection(catalog), selection)
+  assert.throws(() => draftSelection(empty, selection), /目录不可用/)
+  assert.throws(() => draftSelection(undefined, selection), /已选模型/)
+  assert.throws(() => draftSelection(catalog, { ...selection, reasoningEffort: 'other' }), /推理强度/)
 })

@@ -12,12 +12,13 @@ test('writes ordered JSONL diagnostics and flushes them for test inspection', as
     const file = join(root, '.dsh-codexlike-projectless.log')
     const logger = createDiagnosticLogger(file, true)
     logger.emit('directory.created', { path: '/workspace/topic' })
-    logger.emit('workspace.registered', { workspaceId: 'workspace-1' })
-    logger.emit('workspace.detached', { sessionId: 'session-1', workspaceId: 'workspace-1' })
+    logger.emit('session.created', { sessionId: 'session-1' })
+    logger.emit('prompt.accepted', { sessionId: 'session-1' })
     await logger.flush()
     const lines = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.ok(!JSON.stringify(lines).includes('/workspace/topic'))
     assert.deepEqual(lines.map(line => line.sequence), [1, 2, 3])
-    assert.deepEqual(lines.map(line => line.event), ['directory.created', 'workspace.registered', 'workspace.detached'])
+    assert.deepEqual(lines.map(line => line.event), ['directory.created', 'session.created', 'prompt.accepted'])
     assert.ok(lines.every(line => !Number.isNaN(Date.parse(line.time))))
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -41,9 +42,9 @@ test('logging failure is reported once, never rejects operations or flush', asyn
     const errors: unknown[] = []
     const logger = createDiagnosticLogger(join(blocker, 'log'), true, error => { errors.push(error) })
     logger.emit('directory.created')
-    logger.emit('workspace.registered')
+    logger.emit('session.created')
     await logger.flush()
-    logger.emit('workspace.detached')
+    logger.emit('prompt.accepted')
     await logger.flush()
     assert.equal(errors.length, 1)
   } finally { await rm(root, { recursive: true, force: true }) }

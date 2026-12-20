@@ -84,3 +84,27 @@ test('only the Session tied to a live operation can bind its prepared title', as
   await operations.bind('first', 'session-1', bind)
   assert.equal(bound, 1)
 })
+
+test('expired operations cannot allocate or remove a directory', async t => {
+  const root = await sandbox(t)
+  const operations = createDirectoryOperations()
+  operations.register('expired', 'session-1', 'test', await captureDirectoryRoot(root), new Date(Date.now() - 310000))
+  await assert.rejects(operations.allocate('expired'), /过期/)
+  await assert.rejects(operations.rollback('expired'), /过期/)
+  assert.deepEqual(await readdir(root), [])
+})
+
+test('rollback rechecks the bound Session even on a cleanup retry', async t => {
+  const root = await sandbox(t)
+  const operations = createDirectoryOperations()
+  operations.register('bound', 's1', 'task', await captureDirectoryRoot(root))
+  const folder = await operations.allocate('bound')
+  await operations.bind('bound', 's1', () => {})
+  const verify = (id: string, path: string, allowMissing: boolean) => {
+    assert.deepEqual([id, path, allowMissing], ['s1', folder, false])
+    throw new Error('session is no longer blank')
+  }
+  await assert.rejects(operations.rollback('bound', verify), /no longer blank/)
+  await assert.rejects(operations.rollback('bound', verify), /no longer blank/)
+  assert.ok((await stat(folder)).isDirectory())
+})

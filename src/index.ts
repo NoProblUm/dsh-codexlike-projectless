@@ -19,7 +19,7 @@ import type { RuntimeStatus } from './shared/runtime.ts'
 
 /** Host half: provides authenticated DSH endpoints for filesystem provisioning. */
 export const name = 'dsh-codexlike-projectless'
-export const inject = ['connection', 'sessionTitle']
+export const inject = ['connection', 'sessionTitle', 'sessions', 'sessionQuery']
 
 export interface Config {
   /** Absolute parent for date folders; defaults to ~/Documents/DSH. */
@@ -34,6 +34,7 @@ export interface ProjectlessRuntime {
   diagnosticsEnabled: boolean
   nativeTitle?: NativeTitleBridge
   settings?: ReturnType<typeof createRootSettings>
+  verifyBlank?: (id: string, path: string, allowMissing?: boolean) => void
   preparingTitles: number
   status?: RuntimeStatus
 }
@@ -112,7 +113,7 @@ export async function dispatchProjectlessEndpoint(
         const captured = await captureDirectoryRoot(await runtime.settings?.get() ?? root)
         const title = await runtime.nativeTitle.prepareProjectlessTitle(input.text, {
           provider: route.provider, model: route.model,
-        }, input.sessionId, signal)
+        }, input.sessionId, signal, input.attachmentsOnly === true)
         signal.throwIfAborted()
         runtime.operations.register(title.token, input.sessionId, title.title, captured, started)
         return { ok: true, value: title }
@@ -123,10 +124,9 @@ export async function dispatchProjectlessEndpoint(
     if (endpoint === 'log-event') {
       const record = diagnosticPayload(payload)
       if (record === undefined) return badRequest('log-event requires a supported event and metadata fields')
-      const { sessionId, workspaceId, code } = record.fields
+      const { sessionId, code } = record.fields
       runtime.diagnostics(record.event, {
         ...isOperationId(sessionId) ? { sessionId } : {},
-        ...isOperationId(workspaceId) ? { workspaceId } : {},
         ...typeof code === 'string' && /^[\w/-]{1,80}$/.test(code) ? { code } : {},
       })
       return { ok: true, value: { accepted: runtime.diagnosticsEnabled } }
@@ -138,18 +138,21 @@ export async function dispatchProjectlessEndpoint(
       runtime.diagnostics('directory.created')
       return { ok: true, value: { path } }
     }
-    if (endpoint === 'bind-title') {
+    if (endpoint === 'bind-title' || endpoint === 'check-session') {
       const { sessionId } = input
       if (!isOperationId(sessionId)) return badRequest('Invalid final Session identity')
       const bridge = runtime.nativeTitle
-      await runtime.operations.bind(token, sessionId, () => bridge.bindProjectlessTitle(sessionId, token))
+      await runtime.operations.bind(token, sessionId, path => {
+        runtime.verifyBlank?.(sessionId, path)
+        if (endpoint === 'bind-title') bridge.bindProjectlessTitle(sessionId, token)
+      })
       return { ok: true, value: { bound: true } }
     }
     if (endpoint === 'commit-directory') {
       await runtime.operations.commit(token)
       return { ok: true, value: { committed: true } }
     }
-    const result = await runtime.operations.rollback(token)
+    const result = await runtime.operations.rollback(token, runtime.verifyBlank)
     runtime.diagnostics(result === 'retained' ? 'directory.retained' : 'directory.removed')
     return { ok: true, value: { result } }
   } catch (reason) {
@@ -246,7 +249,20 @@ export function apply(ctx: Context, config: Config = {}): void {
   runtime.settings = createRootSettings(root, join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'storages', 'dsh-codexlike-projectless-settings.json'))
   const adapter = activateHostRuntime(ctx)
   runtime.status = adapter.status
-  if (adapter.title) runtime.nativeTitle = adapter.title
+  if (adapter.title) {
+    runtime.nativeTitle = adapter.title
+    const host = ctx as unknown as {
+      sessions: { get(id: string): { id: string, header: { cwd?: string } } | undefined }
+      sessionQuery: { getListMetadata(session: object): { blank: boolean } }
+    }
+    runtime.verifyBlank = (id, path, allowMissing) => {
+      const session = host.sessions.get(id)
+      if (!session && allowMissing) return
+      if (!session || session.id !== id || session.header.cwd !== path || !host.sessionQuery.getListMetadata(session).blank) {
+        throw new InvalidOperationError('会话身份、目录或空白状态无法确认')
+      }
+    }
+  }
   logger.emit('diagnostics.enabled')
   ctx.effect(() => () => logger.flush(), 'dsh-codexlike-projectless: flush diagnostics')
   for (const endpoint of PROJECTLESS_ENDPOINTS) {
